@@ -1,0 +1,20 @@
+{
+  "verdict": "real",
+  "confidence": 0.82,
+  "ai_probability": 0.18,
+  "thresholds": { "low": 0.35, "high": 0.65 },
+  "components": { "effnet": 0.12, "univfd": 0.27 },
+  "evidence": {
+    "type": "heatmap",
+    "method": "grad-cam",
+    "source_model": "effnet",
+    "heatmap_key": "heatmaps/example.png",
+    "width": 512,
+    "height": 384,
+    "notes": []
+  },
+  "model_name": "image-ensemble",
+  "model_version": "1.0.0",
+  "latency_ms": 1210,
+  "error": null
+}

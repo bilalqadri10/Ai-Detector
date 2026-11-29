@@ -1,0 +1,6 @@
+# Real models (INFERENCE_MODE=real). Install torch first for your platform, e.g. CPU-only:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+transformers>=4.44
+safetensors>=0.4
+timm>=1.0.9
+open_clip_torch>=2.26

@@ -1,0 +1,51 @@
+# Copy to image_data.yaml and point `root` at your dataset folders
+# (paths below are typical Kaggle input mounts; adjust to what you attach).
+seed: 42
+val_fraction: 0.15
+
+sources:
+  # --- training generator (GenImage official protocol: train on SD v1.4) ---
+  - name: genimage-sdv14
+    root: /kaggle/input/genimage/stable_diffusion_v_1_4/imagenet_ai_0419_sdv4
+    layout: genimage
+    generator: sd-v1.4
+    role: train
+    max_per_class: 30000        # train+val images per class; test = max_eval_per_class
+    max_eval_per_class: 3000
+
+  - name: cifake
+    root: /kaggle/input/cifake-real-and-ai-generated-synthetic-images
+    layout: cifake
+    generator: sd-v1.4-cifake
+    role: train
+    max_per_class: 10000
+    max_eval_per_class: 2000
+
+  # --- held-out generators: never used for training, only for cross-generator eval ---
+  - name: genimage-midjourney
+    root: /kaggle/input/genimage/Midjourney/imagenet_midjourney
+    layout: genimage
+    generator: midjourney
+    role: heldout
+    max_per_class: 2000
+
+  - name: genimage-adm
+    root: /kaggle/input/genimage/ADM/imagenet_ai_0508_adm
+    layout: genimage
+    generator: adm
+    role: heldout
+    max_per_class: 2000
+
+  - name: genimage-biggan
+    root: /kaggle/input/genimage/BigGAN/imagenet_ai_0419_biggan
+    layout: genimage
+    generator: biggan
+    role: heldout
+    max_per_class: 2000
+
+  - name: genimage-glide
+    root: /kaggle/input/genimage/glide/imagenet_glide
+    layout: genimage
+    generator: glide
+    role: heldout
+    max_per_class: 2000

@@ -1,0 +1,20 @@
+{
+  "verdict": "ai_generated",
+  "confidence": 0.87,
+  "ai_probability": 0.87,
+  "thresholds": { "low": 0.35, "high": 0.65 },
+  "components": { "roberta": 0.91, "binoculars": 0.78 },
+  "evidence": {
+    "type": "text_spans",
+    "spans": [
+      { "start": 0, "end": 52, "score": 0.42 },
+      { "start": 53, "end": 131, "score": 0.94 }
+    ],
+    "word_count": 24,
+    "notes": []
+  },
+  "model_name": "text-ensemble",
+  "model_version": "1.0.0",
+  "latency_ms": 840,
+  "error": null
+}

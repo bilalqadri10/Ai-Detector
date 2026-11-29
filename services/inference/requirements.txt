@@ -1,0 +1,5 @@
+# Core service (enough for INFERENCE_MODE=stub)
+flask>=3.0,<4
+gunicorn>=23.0; platform_system != "Windows"
+pillow>=10.4
+numpy>=1.26

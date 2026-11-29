@@ -1,0 +1,25 @@
+node_modules/
+dist/
+.env
+*.log
+coverage/
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# runtime data / secrets (root-anchored so ml/data/ source code is kept)
+/data/
+services/api/.keys/
+
+# model artefacts live outside git (see models/README.md)
+models/*
+!models/README.md
+
+# ML outputs
+ml/artifacts/
+
+.DS_Store
+Thumbs.db

@@ -1,0 +1,16 @@
+{
+  "name": "ai-detect",
+  "private": true,
+  "version": "0.1.0",
+  "description": "AI Content Detection Platform (FYP) - monorepo",
+  "workspaces": [
+    "services/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w services/api",
+    "dev:web": "npm run dev -w apps/web",
+    "test:api": "npm test -w services/api",
+    "build:web": "npm run build -w apps/web"
+  }
+}
