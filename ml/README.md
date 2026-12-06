@@ -7,13 +7,19 @@ production inference run the same model and preprocessing code**.
 ml/
 ├── common.py              seeds, checksums, run manifests, metrics, group splits
 ├── data/build_text.py     HC3 + RAID (+ extra CSVs)  -> text.parquet
+├── data/build_text_fr.py  HC3-French + multilingual MGT -> text_fr.parquet
 ├── data/build_image.py    GenImage / CIFAKE / folders -> image.parquet   (config: configs/image_data.example.yaml)
-├── train/text_roberta.py  Detector A, text
+├── train/text_roberta.py  Detector A, text (also used for French, --init a French base model)
 ├── train/image_effnet.py  Detector A, image
 ├── train/image_univfd.py  Detector B, image (CLIP features + linear probe)
 ├── train/fit_combiner.py  logistic-regression ensemble + thresholds, fitted on VAL
 ├── eval/score.py          component features for a split (+ perturbations)
-└── eval/report.py         ablation table: A vs B vs fixed weights vs learned combiner
+├── eval/report.py         ablation table: A vs B vs fixed weights vs learned combiner
+├── eval/baseline_compare.py  stock checkpoint vs fine-tuned, same metrics
+├── eval/trivial_baseline.py  how far length and word counts alone get: is the split saturated?
+├── eval/mixed_documents.py   part-human part-AI documents, synthetic or real
+├── eval/language_id.py       the language router, which caps French accuracy
+└── pipeline_fr.sh         the French steps below, in one command
 ```
 
 Detector B for text (Binoculars-style score with Qwen2.5-0.5B / -Instruct) is zero-shot: nothing to train.
@@ -66,6 +72,57 @@ python ml/eval/report.py --modality text --combiner models/text-combiner/1.0.0/c
 
 (`attacked` only exists if you built the data from the full RAID `train.csv` with `--raid-attacks`.)
 
+### French
+
+A detector fine-tuned on English answers confidently and wrongly on French, so
+a second language means a second detector, not a bigger English one. The same
+training script is used with a French base model.
+
+```bash
+# 1. data (both sources download from the hub; no manual attachment needed)
+python ml/data/build_text_fr.py --out ml/artifacts/data/text_fr.parquet
+
+# 2. detector A, French (~4 h on a 6 GB card; faster on a T4)
+python ml/train/text_roberta.py --data ml/artifacts/data/text_fr.parquet \
+    --out models/text-roberta-fr/1.0.0 --init almanach/camembert-base \
+    --epochs 3 --bs 8 --grad-accum 4 --max-len 512 --max-val 8000 --patience 2
+
+# 3. everything after training: score val and test, fit the combiner on val,
+#    write the ablation report, check the language router
+bash ml/pipeline_fr.sh
+```
+
+`pipeline_fr.sh` names its score files `text_fr_<split>.parquet` rather than the
+default, because the default is what the English run already wrote and
+overwriting it would silently invalidate every English number in
+`docs/FINETUNING_METRICS.md`.
+
+There is no held-out-generator or attacked split for French: neither was
+generated for that corpus, so cross-generator and attack robustness are
+unmeasured there. `docs/DATASET.md` §3.6 lists what else the corpus cannot
+show.
+
+To serve both languages, set the French pair alongside the English one; the
+zero-shot component is multilingual and is shared rather than loaded twice.
+
+```bash
+export TEXT_ROBERTA_FR=models/text-roberta-fr/1.0.0
+export TEXT_COMBINER_FR=models/text-combiner-fr/1.0.0/combiner.json
+```
+
+### Is the benchmark actually hard?
+
+```bash
+python ml/eval/trivial_baseline.py                                        # English
+python ml/eval/trivial_baseline.py --data ml/artifacts/data/text_fr.parquet
+```
+
+Fits length-only and TF-IDF baselines on train and scores them on the other
+splits. A fine-tuned transformer that barely beats word counting is reporting a
+property of the corpus, not of itself. Run this before quoting any
+in-distribution AUC: on the English split TF-IDF reaches 0.9939 against the
+detector's 0.9987. See `docs/FINETUNING_METRICS.md` §10.1.
+
 ### Image
 
 ```bash
@@ -109,3 +166,10 @@ python services/inference/app.py
 * Held-out generators are chosen **before** splitting (`--heldout-generators`, `role: heldout`) and never trained on.
 * Every model folder contains `manifest.json` (data checksums, git commit, config, metrics). Commit before training.
 * Report every component next to the ensemble. That comparison is the research contribution.
+* Report `eval/trivial_baseline.py` next to any in-distribution AUC. Without it,
+  a near-perfect score cannot be told apart from a corpus that counting words
+  would separate anyway.
+* One figure per language hides more than it shows. The French corpus spans
+  0.88 to 0.99 for the same baseline depending only on how each portion was
+  built (`docs/FINETUNING_METRICS.md` §10.1b), so break results down by source
+  and, where the corpus records it, by authorship.
