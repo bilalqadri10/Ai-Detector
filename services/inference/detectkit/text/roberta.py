@@ -10,6 +10,8 @@ from __future__ import annotations
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+from .confusables import fold
+
 _AI_LABELS = ("ai", "fake", "machine", "generated", "chatgpt", "gpt", "label_1")
 
 
@@ -51,7 +53,7 @@ class RobertaDetector:
         out: list[float] = []
         for i in range(0, len(texts), self.batch_size):
             enc = self.tok(
-                texts[i : i + self.batch_size], truncation=True, max_length=self.max_len, padding=True, return_tensors="pt"
+                [fold(t) for t in texts[i : i + self.batch_size]], truncation=True, max_length=self.max_len, padding=True, return_tensors="pt"
             ).to(self.device)
             out.extend(self._ai_logits(self.model(**enc).logits.float()).tolist())
         return out
@@ -59,7 +61,7 @@ class RobertaDetector:
     @torch.inference_mode()
     def score_document(self, text: str) -> float:
         enc = self.tok(
-            text,
+            fold(text),
             truncation=True,
             max_length=self.max_len,
             stride=self.stride,

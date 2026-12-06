@@ -20,6 +20,7 @@ import torch.nn.functional as F
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from ..textutil import split_sentences
+from .confusables import fold
 from .result import BinocularsResult
 
 log = logging.getLogger(__name__)
@@ -49,7 +50,9 @@ class BinocularsSmall:
 
     @torch.inference_mode()
     def analyze(self, text: str) -> BinocularsResult | None:
-        enc = self.tok(text, return_tensors="pt", truncation=True, max_length=self.max_len, return_offsets_mapping=True)
+        # fold() is length-preserving, so offset_mapping indices computed on the
+        # folded text remain valid offsets into the caller's original `text`.
+        enc = self.tok(fold(text), return_tensors="pt", truncation=True, max_length=self.max_len, return_offsets_mapping=True)
         ids = enc["input_ids"].to(self.device)
         if ids.shape[1] < 8:
             return None
