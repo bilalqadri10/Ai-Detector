@@ -14,6 +14,15 @@ Two ways to get that case, and they test different things:
   part of a human text in place: same topic, same voice, no seam. This is the
   honest test, and the one a rule tuned on synthetic documents can fail.
 
+Read the two results differently, because the detectors behind them differ.
+12,811 of those French partial documents are in the TRAIN split, labelled AI,
+so the French detector was taught this case. The split is group-wise, so a
+number measured on the 1,599 test partials is real generalisation -- but it is
+not comparable to the English figure, where no partial document was ever seen
+in training and the segment rule is doing all the work. A good French score
+therefore says the labelling worked; it does not say the segment rule
+generalises. Only the English column can say that.
+
 Either way the controls (pure human, pure AI) are scored alongside, so the
 false-positive cost of any rule derived from the numbers is measurable rather
 than assumed.
