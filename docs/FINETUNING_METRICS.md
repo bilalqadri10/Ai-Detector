@@ -32,6 +32,10 @@ not taken, this document says so instead of filling the gap.
 | Image AUC, in-distribution test | — not measurable, see §3 | 0.997 | — |
 | Image AUC, unseen generators | 0.874 (probe only) | 0.706 (full ensemble) | **−0.168** |
 
+Read these alongside §10, which shows that a bag-of-words baseline reaches
+0.9939 on the same test split, and that the abstention band fires on 0.1% of
+documents.
+
 The last row is not a typo. Fine-tuning improved every in-distribution figure
 and made cross-generator performance **worse**. That result is explained in §3
 and §4 and it drove the deployment recommendation in §7.
@@ -364,6 +368,99 @@ Reports are written to `ml/artifacts/reports/`.
 
 ---
 
+## 10. Two things these numbers hide
+
+Both were found by probing the running service rather than by reading the
+tables above, and both change how the earlier sections should be read.
+
+### 10.1 The task is easier than 0.999 suggests
+
+A TF-IDF bag-of-words model with a logistic regression on top — no neural
+network, no pretraining, seconds to fit on 60,000 documents — reaches **0.9939
+AUC on the same test split** the fine-tuned RoBERTa scores 0.9987 on.
+
+| Model | val | test | attacked |
+|---|---:|---:|---:|
+| Document length in characters | 0.6831 | 0.6838 | 0.4052 |
+| Document length in words | 0.6486 | 0.6486 | 0.3258 |
+| TF-IDF (1–2 grams) + logistic regression | 0.9938 | **0.9939** | 0.9243 |
+| RoBERTa, fine-tuned (§1) | — | **0.9987** | **0.9857** |
+
+TF-IDF per source on test: 0.9961 on HC3, 0.9877 on RAID.
+
+So the corpus is very nearly separable by word frequency alone, and **0.999 on
+the test split is mostly the benchmark being easy rather than the model being
+deep.** Any reading of §1 or §2 that treats the third decimal place as
+meaningful is reading too much into it.
+
+The fine-tune is still worth what §1 measures, and the attacked column is where
+that shows: the word-counting model falls to 0.9243 there while the fine-tuned
+detector holds 0.9857, and on unseen generators §1's 0.647 → 0.999 is
+generalisation TF-IDF has no mechanism for — it has only the training
+vocabulary. Length is worth noting for a different reason: below 0.5 on
+attacked, it is actively anti-correlated, because the attacks lengthen text.
+
+The deployment-relevant numbers are therefore the held-out and attacked
+columns, not the test column, plus the mixed-document result below.
+
+Reproduce: `python ml/eval/trivial_baseline.py`. The held-out split is all-AI,
+so it has no AUC for a single-score baseline and the script skips it.
+
+### 10.2 The abstention band almost never fires
+
+The service documents a band of 0.2 – 0.5 in which it answers "uncertain"
+rather than guessing. In practice it is close to dead code:
+
+| Split | n | In the 0.2–0.5 band | RoBERTa saturated (p<0.01 or >0.99) |
+|---|---:|---:|---:|
+| val | 4,000 | 0.025% | 99.8% |
+| test | 4,000 | 0.100% | 99.5% |
+| heldout | 3,810 | 0.105% | 99.5% |
+| attacked | 4,000 | 1.650% | 96.7% |
+
+The detector emits 0.0 or 1.0 and almost nothing between, and it dominates the
+combiner (standardised coefficient 6.01, against 0.41 for Binoculars and 0.48
+for burstiness), so the combined probability rarely lands in the band. The
+threshold is implemented correctly; the probability distribution makes it
+meaningless.
+
+**This had a user-visible consequence.** A document that is part human and part
+machine was cleared outright:
+
+| Document | p | Verdict | Sentences scoring as AI |
+|---|---:|---|---|
+| Wholly human | 0.0002 | real | 0 of 4 |
+| Wholly AI | 0.9760 | ai_generated | 2 of 4 |
+| Half human, half AI | 0.0003 | **real** | 2 of 8 (peaks 0.87, 0.91) |
+
+The whole-document score reads all the text at once, so a human passage
+dilutes a machine-written one to nothing — while the service's own
+per-sentence evidence said otherwise and nothing consulted it.
+
+Measured over 240 documents built from the test split
+(`ml/eval/mixed_documents.py`):
+
+| Group | n | Called AI | Uncertain | Called real | Mean AI-sentence fraction |
+|---|---:|---:|---:|---:|---:|
+| Mixed, human then AI | 60 | 90.0% | 0.0% | 10.0% | 0.602 |
+| Mixed, AI then human | 60 | 93.3% | 0.0% | 6.7% | 0.589 |
+| Pure human | 60 | 3.3% | 0.0% | 96.7% | 0.073 |
+| Pure AI | 60 | 100.0% | 0.0% | 0.0% | 0.990 |
+
+Zero abstentions in 240 documents, and 8% of mixed documents cleared as real.
+
+The sentence scores separate the cases cleanly even where the document score
+fails — 0.59 against 0.073 — so the verdict now reads them. A document is
+reported as mixed when at least two sentences score as AI, they are at least a
+quarter of the document, and one reaches 0.75; the verdict drops to
+"uncertain" and the note names the sentences. That catches **every** mixed
+document, including all ten the document score had cleared, at the cost of
+flagging **5% of wholly human documents**. The trade is deliberate: "uncertain"
+asks the reader to look, whereas clearing a document containing machine-written
+passages is the failure the system exists to prevent.
+
+---
+
 ## 9. Limitations
 
 1. **The image "before" column does not exist** (§3). An ImageNet classifier has
@@ -383,3 +480,13 @@ Reports are written to `ml/artifacts/reports/`.
    service.** The combiner has not been refitted against the newer detector. The
    §1 "after" column uses 1.1.0 throughout, so that comparison is internally
    consistent; the §2 combiner rows are 1.1.0 as well.
+8. **The test split is nearly separable by word frequency** (§10.1). A TF-IDF
+   baseline reaches 0.9939 there, so in-distribution AUC is a weak signal of
+   model quality on this corpus.
+9. **The abstention band is close to inert** (§10.2). It fires on 0.1% of test
+   documents because the detector is saturated. The mixed-document rule now
+   covers the case that mattered, but the band itself remains unusable until
+   the detector is calibrated.
+10. **The mixed-document rule is tuned on 240 synthetic concatenations.** Real
+   part-human documents (the 15,998 `partial` rows in the French corpus) have
+   not yet been used to validate it.
