@@ -406,6 +406,52 @@ columns, not the test column, plus the mixed-document result below.
 Reproduce: `python ml/eval/trivial_baseline.py`. The held-out split is all-AI,
 so it has no AUC for a single-score baseline and the script skips it.
 
+### 10.1b The French corpus is not saturated, and that is instructive
+
+The same baseline run on the French corpus (`--data
+ml/artifacts/data/text_fr.parquet`) behaves quite differently:
+
+| | English | French |
+|---|---:|---:|
+| Length in words | 0.6486 | 0.7995 |
+| TF-IDF + logistic | 0.9939 | 0.9521 |
+| Fine-tuned detector | 0.9987 | 0.999 (epoch 1) |
+| **Gap, model over TF-IDF** | **0.005** | **0.047** |
+
+The gap is roughly ten times wider, so the French detector is doing work the
+word-counting model cannot. Breaking the French result down shows where that
+comes from:
+
+| TF-IDF on the French test split | rows | AUC |
+|---|---:|---:|
+| `hc3_fr` source | 7,457 | 0.9906 |
+| `mgt_fra` source | 15,816 | 0.8956 |
+| human vs **fully** AI-generated | 2,819 | 0.9928 |
+| human vs **partly** rewritten | 1,599 | **0.8803** |
+
+HC3-French is as saturated as English HC3 — unsurprising, since it is built
+the same way: a human answer and a chatbot answer written independently about
+the same question, so the two halves differ in topic vocabulary as well as in
+authorship. A bag of words separates them almost perfectly.
+
+The part-human documents are the opposite case. An LLM rewrote part of a human
+article in place, so the machine text inherits the human's subject, named
+entities and register. The vocabulary shortcut is largely gone and TF-IDF falls
+to 0.8803, eleven points below its score on wholly generated text.
+
+Two consequences:
+
+1. **This is the measurement that justifies refusing to pad the French corpus
+   to 200,000 documents with unmatched human text** (`docs/DATASET.md` §3.5).
+   Padding with, say, French Wikipedia would have added human documents whose
+   topics no machine document shares, manufacturing exactly the separability
+   that makes the English figure uninformative. The corpus was left at 232,737
+   instead, and the harder number is the more honest one.
+2. **Difficulty is a property of how a corpus was built, not of the language.**
+   Independently written pairs are easy whatever the language; in-place
+   rewrites are hard. Reporting one figure per language hides a spread wider
+   than the difference between the languages.
+
 ### 10.2 The abstention band almost never fires
 
 The service documents a band of 0.2 – 0.5 in which it answers "uncertain"

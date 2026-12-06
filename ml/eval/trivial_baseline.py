@@ -73,10 +73,11 @@ def main() -> int:
         print(f"{path} not found -- run ml/data/build_text.py first")
         return 1
 
-    cols = ["text", "label", "split"]
     d = pd.read_parquet(path)
     source = "source" if "source" in d.columns else None
-    d = d[cols + ([source] if source else [])].dropna(subset=["text"])
+    # keep the optional breakdown columns where the corpus has them
+    cols = ["text", "label", "split"] + [c for c in ("source", "kind") if c in d.columns]
+    d = d[cols].dropna(subset=["text"])
 
     train = d[d["split"] == "train"]
     if len(train) > args.max_train:
@@ -106,15 +107,29 @@ def main() -> int:
     for name, row in results.items():
         print(f"| {name:{width}} | " + " | ".join(f"{row[s]:8.4f}" for s in splits) + " |")
 
-    if source:
-        test = evals.get("test")
-        if test is not None:
-            print("\ntfidf per source on test:")
-            for src, g in test.groupby(source):
-                if g["label"].nunique() < 2:
-                    print(f"  {src:24} {len(g):6d} rows  (single class, no AUC)")
-                    continue
-                print(f"  {src:24} {len(g):6d} rows  AUC {auc(g['label'], scorer(g['text'])):.4f}")
+    test = evals.get("test")
+    if source and test is not None:
+        print("\ntfidf per source on test:")
+        for src, g in test.groupby(source):
+            if g["label"].nunique() < 2:
+                print(f"  {src:24} {len(g):6d} rows  (single class, no AUC)")
+                continue
+            print(f"  {src:24} {len(g):6d} rows  AUC {auc(g['label'], scorer(g['text'])):.4f}")
+
+    # Where a corpus distinguishes a fully generated document from a partly
+    # rewritten one, the two are not equally hard, and the gap says whether the
+    # corpus offers a vocabulary shortcut: a rewrite keeps the human text's
+    # topic and words, so word frequency has far less to grip.
+    if "kind" in d.columns and test is not None:
+        human = test[test["kind"] == "human"]
+        if len(human):
+            print("\ntfidf per authorship on test (each kind against human text):")
+            for kind in [k for k in ("ai", "partial") if k in set(test["kind"])]:
+                g = test[test["kind"] == kind]
+                pair = pd.concat([human, g])
+                y = (pair["kind"] != "human").astype(int)
+                print(f"  human vs {kind:10} {len(g):6d} rows  "
+                      f"AUC {auc(y, scorer(pair['text'])):.4f}")
 
     print("\nCompare against the fine-tuned detector in docs/FINETUNING_METRICS.md §1.\n"
           "A small gap means the split is separable by word frequency, so in-distribution\n"
