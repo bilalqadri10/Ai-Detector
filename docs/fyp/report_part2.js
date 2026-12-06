@@ -103,7 +103,7 @@ add(
   H2("6.1  Work Completed in FYP-I"),
   TBLCAP("Modules completed in FYP-I and their current state"),
   TABLE(["Module", "State", "Evidence"], [
-    ["Data pipeline (HC3, RAID, CIFAKE, GenImage)", "Complete", "177,095 text documents and 148,975 images ingested with group-wise splits and four generators held out"],
+    ["Data pipeline (HC3, RAID, CIFAKE, GenImage)", "Complete", "177,095 text documents and 100,722 de-duplicated images ingested with group-wise splits and four generators held out"],
     ["Text detector A — RoBERTa fine-tune", "Complete", "AUC 0.9996, F1 0.993 in distribution"],
     ["Text detector B — Binoculars", "Complete", "AUC 0.872, F1 0.823 zero-shot"],
     ["Text combiner", "Complete", "AUC 1.000, F1 0.993, FPR 1.1%"],
@@ -321,7 +321,7 @@ add(
   TABLE(["Dataset", "Modality", "Use", "Scale"], [
     ["HC3 [14]", "Text", "Human against ChatGPT responses across several domains", "Part of the 177,095-document corpus"],
     ["RAID [4]", "Text", "Eleven generators and eleven adversarial attack types", "Supplies the adversarial split"],
-    ["CIFAKE [15]", "Image", "32×32 real against synthetic, upscaled", "Part of the 148,975-image corpus"],
+    ["CIFAKE [15]", "Image", "32×32 real against synthetic, upscaled", "Part of the 100,722-image corpus"],
     ["GenImage [11]", "Image", "Trained on Stable Diffusion v1.4; four generators held out", "16,000 balanced held-out images"],
   ], [20, 12, 46, 22]),
   P("All four are version-pinned and checksum-verified locally, so no evaluation step depends on a live download. Splits are group-wise throughout: documents sharing a source article, and images sharing a source scene, never straddle a split boundary."),

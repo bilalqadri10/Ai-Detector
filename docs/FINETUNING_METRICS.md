@@ -1,0 +1,385 @@
+# Fine-tuning: metrics before and after
+
+Measured results for the AI Content Detection Platform, comparing each
+detector **before** any training by this project against the **same detector
+after** it, plus the reasoning behind the approach.
+
+Every number here was produced by running this project's own code on its own
+hardware. Nothing is quoted from a paper or estimated. Where a measurement was
+not taken, this document says so instead of filling the gap.
+
+- **Hardware** — single 6 GB GPU (batch size 8, gradient accumulation 4)
+- **Data** — 177,095 text documents; 100,722 images (148,975 collected, 48,253
+  exact duplicates removed)
+- **Splits** — group-wise, so documents sharing a source article and images
+  sharing a source scene never straddle a split boundary
+- **Sources** — `ml/artifacts/reports/` (`text.md`, `image.md`,
+  `cross_generator.md`, `homoglyph_defence.md`) and the baseline run described
+  in §1
+
+---
+
+## Summary
+
+| | Before | After | Change |
+|---|---:|---:|---:|
+| Text AUC, in-distribution test | 0.8406 | **0.9987** | +0.158 |
+| Text AUC, unseen generators | 0.6473 | **0.9987** | +0.351 |
+| Text AUC, adversarial attacks | 0.6953 | **0.9857** | +0.290 |
+| Text F1, in-distribution test | 0.7834 | **0.9935** | +0.210 |
+| Text false-positive rate | 0.1025 | **0.0125** | −9.0 pp |
+| Homoglyph attack recall | 0.035 | **1.000** | +0.965 |
+| Image AUC, in-distribution test | — not measurable, see §3 | 0.997 | — |
+| Image AUC, unseen generators | 0.874 (probe only) | 0.706 (full ensemble) | **−0.168** |
+
+The last row is not a typo. Fine-tuning improved every in-distribution figure
+and made cross-generator performance **worse**. That result is explained in §3
+and §4 and it drove the deployment recommendation in §7.
+
+---
+
+## 1. Text — before and after fine-tuning
+
+### What "before" and "after" mean
+
+**Before** is `openai-community/roberta-base-openai-detector` taken straight
+from the Hugging Face hub with no training by this project. It is a published
+detector in its own right, trained on GPT-2 output, which makes it a fair
+baseline rather than a straw man: the question is what *our* fine-tuning added
+on top of an existing detector.
+
+**After** is `models/text-roberta/1.1.0`, that same checkpoint fine-tuned on
+this project's training split.
+
+Both were scored by the same script (`ml/eval/score.py`), on the same splits,
+with the same 4,000-item limit and the same seed (42), then compared
+item-for-item on the ids both runs saw. The stock checkpoint orders its classes
+the opposite way round (`Fake` at index 0, where our fine-tune uses
+`{0: human, 1: ai}`); the AI class index is resolved from each checkpoint's own
+`id2label`, so the baseline is scored the right way up and not inverted.
+
+### Results
+
+| Split | n | AUC before | AUC after | F1 before | F1 after | FPR before | FPR after | Recall before | Recall after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| test (in-distribution) | 4000 | 0.8406 | **0.9987** | 0.7834 | **0.9935** | 0.1025 | **0.0125** | 0.7100 | **0.9995** |
+| heldout (unseen generators) | 3810 | 0.6473 | **0.9987** | 0.5140 | **0.9898** | 0.1025 | **0.0125** | 0.3851 | **0.9934** |
+| attacked (11 attack types) | 4000 | 0.6953 | **0.9857** | 0.6234 | **0.9265** | 0.2365 | **0.1495** | 0.5600 | **0.9920** |
+
+Three things are worth drawing out.
+
+**The baseline misses most AI text.** Recall of 0.7100 in distribution means
+roughly three in ten machine-written documents went undetected, and on
+generators it had not seen, recall of 0.3851 means it missed **nearly two
+thirds**. The published checkpoint was trained on GPT-2; modern instruction-tuned
+models do not look like GPT-2.
+
+**The baseline accuses humans.** A false-positive rate of 0.1025 means about one
+human document in ten was labelled AI-generated. For the setting this system is
+built for, that alone disqualifies it. Fine-tuning cut it to 0.0125.
+
+**The gain is largest where it matters most.** The improvement on unseen
+generators (+0.351 AUC) is more than double the in-distribution gain (+0.158).
+Fine-tuning on eleven generators rather than one did not merely sharpen the
+model on familiar data — it broadened what the model recognises.
+
+---
+
+## 2. Text — how much each component contributes
+
+Fine-tuning one model is only part of the design. This is every text component
+measured on the same splits (`ml/artifacts/reports/text.md`).
+
+| Split | System | n | AUC | F1@0.5 | FPR@0.5 |
+|---|---|---:|---:|---:|---:|
+| test | Stock checkpoint (no training) | 4000 | 0.841 | 0.783 | 0.103 |
+| test | Binoculars (zero-shot, never trained) | 4000 | 0.872 | 0.823 | 0.043 |
+| test | RoBERTa (fine-tuned) | 4000 | 0.999 | 0.994 | 0.013 |
+| test | Fixed-weight blend | 4000 | 0.996 | 0.994 | 0.013 |
+| test | **Learned combiner (shipped)** | 4000 | **1.000** | **0.994** | **0.011** |
+| heldout | Binoculars (zero-shot) | 3810 | 0.893 | 0.834 | 0.043 |
+| heldout | RoBERTa (fine-tuned) | 3810 | 0.999 | 0.990 | 0.013 |
+| heldout | **Learned combiner** | 3810 | **0.999** | **0.990** | **0.011** |
+| attacked | Binoculars (zero-shot) | 4000 | 0.786 | 0.733 | 0.093 |
+| attacked | RoBERTa (fine-tuned) | 4000 | 0.986 | 0.926 | 0.149 |
+| attacked | Fixed-weight blend | 4000 | 0.946 | 0.928 | 0.147 |
+| attacked | **Learned combiner** | 4000 | **0.988** | **0.937** | **0.117** |
+
+Observations:
+
+- **Zero-shot Binoculars (0.872) beats the untrained supervised baseline
+  (0.841)** in distribution, and beats it far more convincingly on unseen
+  generators (0.893 against 0.647). A method that never sees a label cannot
+  overfit to a generator.
+- **The learned combiner earns its place mainly through the false-positive
+  rate**, not through AUC. On the attacked split it cuts FPR from 0.149 to
+  0.117 while *raising* F1 from 0.926 to 0.937 — it is not simply trading
+  recall for precision.
+- **A fixed-weight blend is not good enough.** On the attacked split it scores
+  0.946 AUC, *below* the fine-tuned RoBERTa alone at 0.986. Averaging a strong
+  detector with a weaker one damages the strong one. The weights have to be
+  learned.
+
+At the shipped operating point (abstention band 0.2–0.5) the combiner decides
+99.9% of in-distribution items and 98.4% of attacked items, with F1 0.994 and
+0.940 on the items it decides.
+
+---
+
+## 3. Image — why there is no "before fine-tuning" number
+
+For images, a pre-fine-tuning measurement is **not meaningful and was not
+taken**, and it is worth being precise about why rather than publishing a
+placeholder.
+
+EfficientNet-B4 arrives pre-trained on ImageNet with a 1,000-class object
+classifier on top. There is no "real against AI-generated" head to evaluate;
+attaching a randomly initialised two-class head and measuring it would report
+chance (AUC ≈ 0.5) and would be a statement about random numbers, not about the
+backbone.
+
+The informative comparison for images is therefore **how much training**, not
+training against none:
+
+| Detector | Trainable parameters | Backbone |
+|---|---:|---|
+| UnivFD (CLIP probe) | 769 | CLIP ViT-L/14, **frozen** |
+| EfficientNet-B4 | ~19,000,000 | fully fine-tuned |
+
+| Split | Detector | n | AUC | F1@0.5 | FPR@0.5 |
+|---|---|---:|---:|---:|---:|
+| test (in-distribution) | UnivFD — 769 trainable weights | 4000 | 0.979 | 0.926 | 0.065 |
+| test | EfficientNet-B4 — fully fine-tuned | 4000 | **0.996** | **0.971** | 0.034 |
+| test | **Learned combiner** | 4000 | **0.997** | **0.973** | **0.023** |
+| heldout (4 unseen generators) | UnivFD — 769 weights | 16000 | **0.874** | **0.746** | 0.104 |
+| heldout | EfficientNet-B4 — fully fine-tuned | 16000 | 0.408 | 0.388 | 0.071 |
+| heldout | Learned combiner | 16000 | 0.706 | 0.418 | **0.030** |
+
+**In distribution, 19 million trained parameters beat 769 of them by 0.017 AUC.
+On unseen generators, those same 769 weights beat the fine-tuned network by
+0.466.** This is the single most important measurement in the project.
+
+### Fine-tuning did not just fail out of distribution — it inverted
+
+A detector that is merely confused produces uncertain scores. EfficientNet
+produced confidently *wrong* ones. Mean logit by class, per generator:
+
+| Generator | EffNet, AI images | EffNet, real images | UnivFD, AI images | UnivFD, real images |
+|---|---:|---:|---:|---:|
+| adm | −2.49 | −1.55 | −1.72 | −4.70 |
+| biggan | −3.09 | −1.57 | 1.69 | −4.76 |
+| glide | −1.69 | −1.52 | 1.66 | −4.62 |
+| midjourney | 1.17 | −1.57 | 2.23 | −4.71 |
+
+On BigGAN, ADM and GLIDE the fine-tuned network assigns AI images a *lower* AI
+score than real images. This was checked against the files on disk to rule out
+a label-ordering mistake. UnivFD separates the classes correctly on all four.
+
+### The failure is architecture-family-specific
+
+| Generator | Family | EffNet AUC | UnivFD AUC |
+|---|---|---:|---:|
+| midjourney | latent diffusion (close to SD v1.4) | 0.961 | 0.903 |
+| glide | diffusion | 0.438 | 0.904 |
+| adm | diffusion | 0.292 | 0.712 |
+| biggan | **GAN** | 0.181 | 0.927 |
+
+EfficientNet transfers fine to Midjourney — another latent diffusion model, much
+like its training generator — and collapses on BigGAN, a GAN. It learned Stable
+Diffusion v1.4's low-level fingerprint, not a general property of synthetic
+images.
+
+### The combiner inherits the problem
+
+Standardised combiner weights:
+
+| Fitted on | EffNet weight | UnivFD weight |
+|---|---:|---:|
+| Validation (in-distribution) | 4.56 | 2.42 |
+| A shifted generator (glide) | **−0.59** | 2.67 |
+
+Fitted on in-distribution validation data, the combiner weights the
+generator-bound detector nearly twice as heavily as the one that generalises,
+and so scores 0.706 on unseen generators — **worse than UnivFD's 0.874 alone**.
+Refitted under shift it drives EffNet's weight *negative*: it learns to subtract
+that signal, recovering 0.882. But that costs in-distribution accuracy
+(0.997 → 0.740).
+
+| Fit | In-distribution | Unseen generators |
+|---|---:|---:|
+| Validation-fit (shipped) | **0.997** | 0.706 |
+| Shift-fit | 0.740 | **0.882** |
+
+No single linear combiner wins both regimes.
+
+---
+
+## 4. Robustness — before and after the confusable fold
+
+This is a second before/after pair, and it is a defence rather than a training
+change: no retraining was involved.
+
+Substituting Latin letters with visually identical Cyrillic and Greek
+codepoints leaves text unchanged to a reader but cut AI recall to **0.035**.
+
+| Attack | n (AI) | Recall before | Recall after | AUC before | AUC after |
+|---|---:|---:|---:|---:|---:|
+| **homoglyph** | 228 | **0.035** | **1.000** | **0.686** | **0.996** |
+| zero_width_space | 238 | 0.920 | 0.920 | 0.947 | 0.947 |
+| paraphrase | 238 | 0.975 | 0.975 | 0.987 | 0.987 |
+| insert_paragraphs | 242 | 0.992 | 0.992 | 0.990 | 0.990 |
+| upper_lower | 224 | 0.996 | 0.996 | 0.993 | 0.993 |
+| article_deletion | 234 | 0.996 | 0.996 | 0.996 | 0.996 |
+| number | 69 | 1.000 | 1.000 | 0.995 | 0.995 |
+| alternative_spelling | 170 | 1.000 | 1.000 | 0.995 | 0.995 |
+| synonym | 219 | 1.000 | 1.000 | 0.994 | 0.994 |
+| perplexity_misspelling | 117 | 1.000 | 1.000 | 0.995 | 0.995 |
+| whitespace | 21 | 1.000 | 1.000 | 0.996 | 0.996 |
+
+Split-level effect:
+
+| Split | AUC before | AUC after | F1 before | F1 after | Clean-data cost |
+|---|---:|---:|---:|---:|---|
+| attacked | 0.9525 | **0.9878** | 0.8788 | **0.9372** | — |
+| test | 0.9995 | 0.9995 | 0.9933 | 0.9938 | none |
+| heldout | 0.9991 | 0.9991 | 0.9901 | 0.9901 | none |
+
+The fix costs nothing on clean text — the AUC is identical to four decimal
+places — because the fold is a no-op on text containing no confusables.
+
+**The mechanism was tokenisation, not semantics.** The substitution inflated
+tokens-per-character by **3.88×**, shattering words into rare multi-byte
+subwords and pushing roughly three quarters of each document outside the
+512-token window. The model was not fooled; it never saw most of the document.
+
+---
+
+## 5. Image robustness to common degradation
+
+| Condition | EffNet | UnivFD | Combiner | Combiner F1 |
+|---|---:|---:|---:|---:|
+| None | 0.996 | 0.979 | 0.997 | 0.973 |
+| JPEG quality 75 | 0.996 | 0.979 | 0.997 | 0.973 |
+| JPEG quality 50 | 0.989 | 0.952 | 0.991 | 0.955 |
+| Downscale 0.5× | 0.873 | 0.875 | 0.928 | **0.292** |
+
+Halving the resolution holds AUC at 0.928 while F1 collapses to 0.292: the
+**ranking survives but the 0.5 threshold does not**. Reporting AUC alone would
+have hidden this completely, which is why AUC, F1 and FPR are reported together
+throughout this document.
+
+---
+
+## 6. The approach
+
+### Two detectors per modality, chosen to fail differently
+
+| Modality | Detector A | Detector B |
+|---|---|---|
+| Text | RoBERTa, supervised fine-tune | Binoculars, zero-shot perplexity ratio |
+| Image | EfficientNet-B4, supervised fine-tune | UnivFD, linear probe on frozen CLIP |
+
+In each pair, A is trained on labels and B is not. Ensembling only pays when
+members make *different* mistakes; two fine-tuned CNNs would fail on the same
+inputs for the same reason and average to roughly one CNN. §2 and §3 show the
+pairs diverging exactly as intended — Binoculars holds 0.893 on unseen
+generators where the untrained supervised baseline falls to 0.647, and UnivFD
+holds 0.874 where EffNet falls to 0.408.
+
+### A learned combiner, fitted on validation only
+
+Detector scores are combined by logistic regression fitted on the **validation
+split alone** — never on test or held-out data — and its coefficients are then
+folded back into raw feature space so inference needs no scaler. §2 shows why a
+fixed-weight average was rejected: it scored 0.946 on the attacked split against
+0.986 for the fine-tuned detector by itself.
+
+### Fine-tuning choices
+
+- **Started from a detector, not from scratch.** `roberta-base-openai-detector`
+  already encodes detection-relevant features; §1 measures what our training
+  added to it. Training a transformer from scratch on 6 GB of GPU memory is not
+  feasible, and would be worse if it were.
+- **Froze the CLIP backbone for UnivFD.** 769 trainable weights against 19
+  million. §3 shows this is the reason it generalises: there are not enough
+  parameters to memorise a generator's fingerprint.
+- **Class-weighted loss, not majority-class downsampling.** Downsampling
+  discards real data; weighting keeps all of it.
+- **Group-wise splits.** Documents sharing a source article, and images sharing
+  a source scene, never straddle a split boundary — otherwise near-duplicates
+  leak across and inflate every number in this document.
+- **Aspect-preserving resize.** The routine squash to 224×224 destroys the
+  high-frequency artefacts image detection depends on.
+
+### Evaluation choices
+
+- **Three regimes, never averaged**: in-distribution, unseen generators,
+  adversarial. A single headline number would have hidden both the
+  cross-generator collapse and the homoglyph bypass.
+- **AUC, F1 and FPR together.** §5 is the case in point: AUC 0.928 with F1
+  0.292.
+- **Abstention instead of a forced choice.** Probabilities inside the 0.2–0.5
+  band return `uncertain`. A false accusation is the costliest error this system
+  can make, so the honest answer inside the uncertainty band is "I don't know".
+- **An adversarial split from the start.** The homoglyph bypass is invisible to
+  any evaluation that only uses clean text; §4 would never have been found.
+
+---
+
+## 7. What follows for deployment
+
+1. **Text: ship the ensemble.** It is the best system in all three regimes.
+2. **Images against known generators: ship the ensemble** (0.997).
+3. **Images against unknown generators: ship UnivFD alone.** At 0.979
+   in-distribution and 0.874 unseen it is strong in both, with no regime to
+   detect. The full ensemble scores 0.706 — the extra detector is a liability
+   here.
+4. **The proper fix (FYP-II): a calibration generator** held out of both
+   training and the final test set, so the combiner can be fitted under
+   distribution shift without leaking test information. The shift-fit result
+   (0.882) shows the headroom; it is not a usable number by itself because its
+   glide column is in-sample.
+
+---
+
+## 8. Reproducing these numbers
+
+```bash
+# Baseline: the stock checkpoint, no training by this project (§1)
+python ml/eval/score.py --modality text --data ml/artifacts/data/text.parquet \
+    --split test --limit 4000 \
+    --roberta openai-community/roberta-base-openai-detector \
+    --out ml/artifacts/scores/text_test_basemodel.parquet
+# (repeat for --split heldout and --split attacked)
+
+python ml/eval/baseline_compare.py        # the before/after table in §1
+
+python ml/run_pipeline.py                 # train and score both modalities (§2, §3, §5)
+python ml/run_genimage.py                 # held-out generator protocol (§3)
+python ml/run_crossgen_final.py           # cross-generator comparison and refit (§3)
+python ml/run_homoglyph_rescore.py        # adversarial rescore (§4)
+```
+
+Reports are written to `ml/artifacts/reports/`.
+
+---
+
+## 9. Limitations
+
+1. **The image "before" column does not exist** (§3). An ImageNet classifier has
+   no AI-versus-real head, so there is nothing honest to measure. The
+   probe-against-fine-tune comparison is given in its place.
+2. **Image results are in-distribution unless labelled held-out.** 0.874 is the
+   deployment-relevant figure, not 0.997.
+3. **CIFAKE is 32×32 upscaled and single-generator**, which inflates the
+   in-distribution image numbers. GenImage carries the honest result.
+4. **Four of GenImage's eight held-out generators were evaluated**; shards were
+   capped to fit local disk and time.
+5. **Training sees the first 512 tokens; inference averages up to eight
+   512-token chunks.** The effect of this mismatch is untested.
+6. **The text held-out split holds unseen generators, not unseen domains.**
+   Cross-domain generalization is unmeasured.
+7. **`text-combiner` 1.1.0 is paired with `text-roberta` 1.2.0 in the running
+   service.** The combiner has not been refitted against the newer detector. The
+   §1 "after" column uses 1.1.0 throughout, so that comparison is internally
+   consistent; the §2 combiner rows are 1.1.0 as well.
