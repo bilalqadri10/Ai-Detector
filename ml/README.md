@@ -17,6 +17,7 @@ ml/
 ├── eval/report.py         ablation table: A vs B vs fixed weights vs learned combiner
 ├── eval/baseline_compare.py  stock checkpoint vs fine-tuned, same metrics
 ├── eval/trivial_baseline.py  how far length and word counts alone get: is the split saturated?
+├── eval/fit_diagnosis.py  overfitting / underfitting verdict; every trainer runs it
 ├── eval/mixed_documents.py   part-human part-AI documents, synthetic or real
 ├── eval/language_id.py       the language router, which caps French accuracy
 └── pipeline_fr.sh         the French steps below, in one command
@@ -110,6 +111,50 @@ export TEXT_ROBERTA_FR=models/text-roberta-fr/1.0.0
 export TEXT_COMBINER_FR=models/text-combiner-fr/1.0.0/combiner.json
 ```
 
+### Over- and underfitting
+
+Every trainer runs `ml/eval/fit_diagnosis.py` when it finishes and writes
+`fit_diagnosis.json` beside the model, so no run has to be asked about. To
+re-check an existing model:
+
+```bash
+python ml/eval/fit_diagnosis.py models/text-roberta-fr/1.0.0
+```
+
+It reads the loss curves, the train/validation gap, the absolute level, and the
+drop from the test split to generators held out of training -- the last being
+the check the others cannot make. The image EfficientNet scores 0.996 on test
+and 0.408 on unseen generators, and only that comparison sees it.
+
+A drop between 0.08 and 0.20 is reported as distribution shift rather than
+overfitting: the frozen-backbone image probe drops 0.105 and has almost no
+capacity to memorise. And a "healthy" verdict means the run is sound, not that
+the result is strong -- for that, the next section.
+
+### Correcting a combiner that validation data cannot judge
+
+`fit_combiner.py --prior` fixes the ratio between components and fits only the
+scale and intercept; `--temperature` divides the fitted coefficients, which
+leaves AUC untouched and spreads out saturated probabilities. Both exist
+because the image and text combiners each had a fault their own validation
+split could not reveal (`docs/FINETUNING_METRICS.md` §11):
+
+```bash
+# text: same fit, honest probabilities (80% saturated -> 0.1%, AUC unchanged)
+python ml/train/fit_combiner.py --scores ml/artifacts/scores/text_val_none.parquet \
+    --features roberta_logit bino_score burstiness --temperature 2 \
+    --out models/text-combiner/1.2.0/combiner.json --version 1.2.0
+
+# image: val holds one generator family, so do not let it choose the component
+python ml/train/fit_combiner.py --scores ml/artifacts/scores/image_val_none.parquet \
+    --features effnet_logit univfd_logit --prior univfd_logit=2,effnet_logit=1 \
+    --out models/image-combiner/1.2.0/combiner.json --version 1.2.0
+```
+
+Choose a prior from what is known about each component's failure mode. Choosing
+it by trying ratios against the held-out split turns that split into training
+data and the number it reports stops meaning anything.
+
 ### Is the benchmark actually hard?
 
 ```bash
@@ -166,6 +211,10 @@ python services/inference/app.py
 * Held-out generators are chosen **before** splitting (`--heldout-generators`, `role: heldout`) and never trained on.
 * Every model folder contains `manifest.json` (data checksums, git commit, config, metrics). Commit before training.
 * Report every component next to the ensemble. That comparison is the research contribution.
+* A combiner can be worse than its own best component out of distribution. The
+  image one was: 0.706 against the probe's 0.874 on unseen generators. Always
+  check the ensemble against each part on the hardest split, not just the test
+  split, or the ensemble gets credit for a number it is not earning.
 * Report `eval/trivial_baseline.py` next to any in-distribution AUC. Without it,
   a near-perfect score cannot be told apart from a corpus that counting words
   would separate anyway.
