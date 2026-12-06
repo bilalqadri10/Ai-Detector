@@ -1,0 +1,4 @@
+# A shell script with CRLF line endings fails to run: the interpreter on the
+# shebang line gets a trailing carriage return and is not found. This project
+# is developed on Windows, where the default would do exactly that.
+*.sh text eol=lf
