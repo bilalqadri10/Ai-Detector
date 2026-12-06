@@ -483,36 +483,74 @@ The whole-document score reads all the text at once, so a human passage
 dilutes a machine-written one to nothing — while the service's own
 per-sentence evidence said otherwise and nothing consulted it.
 
-Measured over 240 documents built from the test split
-(`ml/eval/mixed_documents.py`):
+Measured over 240 documents built from the test split, scored through the
+running service (`ml/eval/mixed_documents.py --n 60 --half-chars 550`), with
+the segment rule of this section in place:
 
 | Group | n | Called AI | Uncertain | Called real | Mean AI-sentence fraction |
 |---|---:|---:|---:|---:|---:|
-| Mixed, human then AI | 60 | 90.0% | 0.0% | 10.0% | 0.602 |
-| Mixed, AI then human | 60 | 93.3% | 0.0% | 6.7% | 0.589 |
-| Pure human | 60 | 3.3% | 0.0% | 96.7% | 0.073 |
+| Mixed, human then AI | 60 | 90.0% | 10.0% | **0.0%** | 0.602 |
+| Mixed, AI then human | 60 | 93.3% | 6.7% | **0.0%** | 0.589 |
+| Pure human | 60 | 3.3% | 13.3% | 83.3% | 0.073 |
 | Pure AI | 60 | 100.0% | 0.0% | 0.0% | 0.990 |
 
-Zero abstentions in 240 documents, and 8% of mixed documents cleared as real.
+**No mixed document is cleared as real any more**, against 10% and 6.7% before
+the rule, and the abstention band now fires at all — it was 0.00% across all
+240 documents.
 
-One caveat on that table: the generator joined the two halves with a literal
-`
+The cost is **13.3% of wholly human documents returning "uncertain"** instead
+of "real". An earlier tuning pass put that figure at 5%; that pass used the
+faulty joiner described below and underestimated it. 13.3% is the measured
+cost of the rule as deployed. The trade is still deliberate — "uncertain" asks
+the reader to look, while clearing a document that contains machine-written
+passages is the failure this system exists to prevent — but it is a larger
+trade than first reported, and it is the one to argue about.
 
-` rather than a blank line, so the seam was visible as text. The fault is
-fixed in `ml/eval/mixed_documents.py` and the run will be repeated; the
-direction of the result does not depend on it (the per-sentence scores, which
-drive the rule, are computed sentence by sentence), but the exact percentages
-above are from the flawed seam and should be read as approximate.
+> **A fault in the first measurement.** The generator joined the two halves
+> with a literal `
 
-The sentence scores separate the cases cleanly even where the document score
-fails — 0.59 against 0.073 — so the verdict now reads them. A document is
-reported as mixed when at least two sentences score as AI, they are at least a
-quarter of the document, and one reaches 0.75; the verdict drops to
-"uncertain" and the note names the sentences. That catches **every** mixed
-document, including all ten the document score had cleared, at the cost of
-flagging **5% of wholly human documents**. The trade is deliberate: "uncertain"
-asks the reader to look, whereas clearing a document containing machine-written
-passages is the failure the system exists to prevent.
+` — the four-character string, not a paragraph break — so
+> every synthetic document carried a visible seam. Fixed in
+> `ml/eval/mixed_documents.py`; the table above is from the repaired run. The
+> direction of the result did not change, the human-document cost did.
+
+### 10.3 The same rule against real part-AI documents
+
+Synthetic concatenations are generous: the seam is abrupt and the halves are on
+different topics. The French corpus holds 15,998 documents that genuinely are
+part human and part machine, where an LLM rewrote part of a human article in
+place — same topic, same voice, no seam — and §10.1b shows these are the
+hardest material in either corpus, with a bag-of-words baseline reaching only
+0.8803 on them against 0.9928 on wholly generated text.
+
+Scored with the French detector and combiner
+(`mixed_documents.py --data ml/artifacts/data/text_fr.parquet --kind-column kind`):
+
+| Group | n | Called AI | Uncertain | Called real | Mean AI-sentence fraction |
+|---|---:|---:|---:|---:|---:|
+| Real part-AI, rewritten in place | 60 | **98.3%** | 0.0% | 1.7% | 0.827 |
+| Pure human | 60 | 0.0% | 1.7% | 98.3% | 0.000 |
+| Pure AI | 60 | 100.0% | 0.0% | 0.0% | 0.738 |
+
+98.3% caught, and almost no cost on human documents.
+
+**This number is not comparable with §10.2, and it is not evidence that the
+segment rule generalises.** 12,811 of the French corpus's part-AI documents sit
+in its *training* split, labelled AI, so the detector was taught this case
+directly. The split is group-wise, so measuring on the 1,599 held-out ones is
+real generalisation — but of the labelling, not of the rule. The rule in fact
+never fired here: the whole-document score already catches these documents, so
+0.0% needed downgrading to "uncertain". Only §10.2, where no part-AI document
+was ever trained on, speaks to the rule.
+
+Read together, the two sections say something more useful than either alone.
+**Where a corpus contains part-AI documents, label them and the detector learns
+the case; where it does not, a per-sentence rule is needed to cover it, and
+that rule costs 13.3% of human documents an "uncertain" verdict.** The English
+corpus is the second situation, which is why the rule exists. Building an
+English corpus with real part-AI documents would be the better fix, and is
+work for FYP-II rather than a tuning change.
+
 
 ---
 
@@ -629,12 +667,13 @@ corpus.
    documents because the detector is saturated. The mixed-document rule now
    covers the case that mattered, but the band itself remains unusable until
    the detector is calibrated.
-10. **The mixed-document rule is tuned on 240 synthetic concatenations**, and
-   with a flawed seam (§10.2). Real part-human documents — the 15,998
-   `partial` rows in the French corpus, where an LLM rewrote part of a human
-   text in place — are the honest test, and need the French detector before
-   they can be scored. `ml/eval/mixed_documents.py --kind-column kind` runs
-   that measurement; it has not been run yet.
+10. **The mixed-document rule costs 13.3% of wholly human documents an
+   "uncertain" verdict** (§10.2). It is tuned on 240 synthetic concatenations,
+   which are generous: an abrupt seam between two topics. The real part-AI
+   documents it was validated against (§10.3) sit in the French corpus, whose
+   detector was trained on that case, so they cannot show whether the rule
+   generalises — only that labelling works where a corpus has such documents.
+   An English corpus containing real part-AI documents is the proper fix.
 11. **`text-combiner` 1.2.0 and `image-combiner` 1.2.0 are measured but are not
    the deployed default** (§11). The service must be started with them
    explicitly; see `models/README.md`.
