@@ -32,6 +32,20 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Refuse to start a second copy. Windows will happily let two processes bind
+# port 5000, and then requests land on whichever answers first -- which during
+# development meant old and new code serving different verdicts for the same
+# document, and a fix that looked like it had not worked. Killing the shell
+# that launched this script does not kill the python child, so check the port
+# rather than trusting that a stop took effect.
+PORT="${PORT:-5000}"
+if netstat -ano 2>/dev/null | grep LISTENING | grep -q ":${PORT} "; then
+  echo "something is already listening on ${PORT}:" >&2
+  netstat -ano 2>/dev/null | grep LISTENING | grep ":${PORT} " >&2
+  echo "stop it first (taskkill //PID <pid> //F), then start this again." >&2
+  exit 1
+fi
+
 PY="${PY:-$USERPROFILE/.venvs/aidetect/Scripts/python.exe}"
 [ -x "$PY" ] || PY="$(command -v python3 || command -v python)"
 

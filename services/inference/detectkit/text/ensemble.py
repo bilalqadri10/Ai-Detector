@@ -97,6 +97,7 @@ class TextEnsemble:
         return feats, comps, bino
 
     def features(self, text: str) -> dict[str, float]:
+        text = (text or "").rstrip()   # match analyze(), so scoring and serving agree
         with self._lock:
             return self._features(text)[0]
 
@@ -105,6 +106,15 @@ class TextEnsemble:
         t0 = time.perf_counter()
         if not text or not text.strip():
             raise ValueError("text is empty")
+        # Trailing whitespace is a token to the tokeniser, and on a document
+        # near the decision threshold one trailing space moved the probability
+        # from 0.329 to 0.532 and the verdict from uncertain to ai_generated.
+        # The API trims before sending and a direct caller need not, so the
+        # same document got two answers depending on the path. Only the tail is
+        # stripped: span offsets all precede it, so they stay valid against the
+        # caller's own string, which leading whitespace or CRLF folding would
+        # silently shift and mis-highlight.
+        text = text.rstrip()
         notes: list[str] = []
         with self._lock:
             feats, comps, bino = self._features(text)

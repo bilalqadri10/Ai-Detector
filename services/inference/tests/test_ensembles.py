@@ -185,3 +185,30 @@ def test_a_document_already_called_ai_is_not_relabelled_uncertain(monkeypatch):
     assert env["verdict"] == "ai_generated"
     assert env["evidence"]["segments"]["mixed"], "the evidence still records what the sentences said"
     assert not any("mixed authorship" in n for n in env["evidence"]["notes"])
+
+
+def test_trailing_whitespace_cannot_change_the_verdict():
+    """One trailing space moved a real document from uncertain to ai_generated.
+
+    The tokeniser treats trailing whitespace as a token, and near the decision
+    threshold that was enough to flip the answer. The API trims before sending
+    and a direct caller need not, so the same document got two verdicts
+    depending on which path it arrived by.
+    """
+    ens = _ens()
+    text = "The committee reviewed the quarterly submission. " * 8
+    bare = ens.analyze(text.rstrip())
+    padded = ens.analyze(text + "   \n\t ")
+    assert bare["ai_probability"] == padded["ai_probability"]
+    assert bare["verdict"] == padded["verdict"]
+    assert ens.features(text.rstrip()) == ens.features(text + "  ")
+
+
+def test_span_offsets_stay_valid_against_the_caller_s_own_string():
+    """Only the tail is stripped, so offsets still index the text as sent."""
+    ens = _ens()
+    sent = "Machines write this sentence. " * 6 + "   "
+    env = ens.analyze(sent)
+    for s in env["evidence"]["spans"]:
+        assert 0 <= s["start"] < s["end"] <= len(sent)
+        assert sent[s["start"]:s["end"]].strip(), "a span must cover real characters"
