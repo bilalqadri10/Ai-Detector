@@ -19,6 +19,15 @@ const detectBody = z
 
 const lookupBody = z.object({ sha256: z.string().regex(/^[a-f0-9]{64}$/) });
 
+/**
+ * `retentionHours: 0` means keep the submission forever. The TTL index on
+ * `expiresAt` only expires a document whose value is a Date, so storing null
+ * opts the row out of automatic deletion -- which is what a permanent
+ * per-user detection history needs.
+ */
+const expiryFor = (retentionHours) =>
+  retentionHours > 0 ? new Date(Date.now() + retentionHours * 3600 * 1000) : null;
+
 const clientOf = (req) => {
   const c = req.get('x-client');
   if (c === 'web' || c === 'extension') return c;
@@ -81,7 +90,7 @@ export function detectRoutes({ config, storage, queue, signer, settings, auth, l
         mime: input.mime,
         size: input.size,
         text: input.text,
-        expiresAt: new Date(Date.now() + s.retentionHours * 3600 * 1000),
+        expiresAt: expiryFor(s.retentionHours),
       };
 
       // Idempotency: identical content analysed recently -> reuse the verdict.
@@ -153,7 +162,7 @@ export function detectRoutes({ config, storage, queue, signer, settings, auth, l
         cachedFrom: prior._id,
         result: prior.result,
         completedAt: new Date(),
-        expiresAt: new Date(Date.now() + s.retentionHours * 3600 * 1000),
+        expiresAt: expiryFor(s.retentionHours),
       });
       detectRequests.labels(prior.modality, 'true').inc();
       res.json({ found: true, submission: serializeSubmission(copy, signer, { detail: true }) });

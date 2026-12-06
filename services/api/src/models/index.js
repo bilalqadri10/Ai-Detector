@@ -51,11 +51,11 @@ const submissionSchema = new Schema(
     error: String,
     attempts: { type: Number, default: 0 },
     completedAt: Date,
-    expiresAt: { type: Date, required: true },
+    expiresAt: { type: Date, default: null }, // null = never expires (retentionHours 0)
   },
   { timestamps: true },
 );
-submissionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 }); // media retention
+submissionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 }); // retention; a null value is skipped by TTL
 submissionSchema.index({ userId: 1, _id: -1 });
 submissionSchema.index({ sha256: 1, status: 1, createdAt: -1 }); // dedup lookups
 

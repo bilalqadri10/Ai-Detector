@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createGridFsStorage } from './gridfs.js';
 
 const KEY_RE = /^(media|heatmaps)\/[A-Za-z0-9._-]+$/;
 
@@ -8,9 +9,15 @@ export function assertKey(key) {
   return key;
 }
 
-/** Object storage: local directory (dev) or S3-compatible (MinIO in Docker). */
+/**
+ * Object storage: MongoDB GridFS, S3-compatible (MinIO in Docker), or a local
+ * directory. `gridfs` keeps media in the same database as the submissions, so
+ * no second service is needed and one backup covers everything.
+ */
 export function createStorage(cfg) {
-  return cfg.driver === 's3' ? createS3Storage(cfg.s3) : createLocalStorage(cfg.dir);
+  if (cfg.driver === 'gridfs') return createGridFsStorage(assertKey);
+  if (cfg.driver === 's3') return createS3Storage(cfg.s3);
+  return createLocalStorage(cfg.dir);
 }
 
 function createLocalStorage(dir) {

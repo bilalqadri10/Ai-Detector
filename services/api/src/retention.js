@@ -8,6 +8,8 @@ import { Submission } from './models/index.js';
 export function startRetentionSweeper({ storage, settings, log, intervalMs = 30 * 60 * 1000 }) {
   async function sweep() {
     const { retentionHours } = await settings.get();
+    // 0 = keep media forever, matching the submissions that reference it.
+    if (!retentionHours || retentionHours <= 0) return 0;
     const cutoff = new Date(Date.now() - retentionHours * 3600 * 1000);
     let deleted = 0;
     for (const [prefix, field] of [
