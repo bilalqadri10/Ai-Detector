@@ -10,6 +10,15 @@ TEXT_BINO_PERFORMER   HF id | local dir                   (default: Qwen/Qwen2.5
 TEXT_BINO_THRESHOLD   float, fallback only               (default: 0.9)
 TEXT_COMBINER         path to combiner.json               (optional)
 TEXT_MIN_WORDS        int                                 (default: 30)
+TEXT_ROBERTA_FR       French detector dir | HF id | off   (optional)
+TEXT_COMBINER_FR      path to combiner.json               (optional)
+TEXT_ROBERTA_ES       Spanish detector dir | HF id | off  (optional)
+TEXT_COMBINER_ES      path to combiner.json               (optional)
+TEXT_DEFAULT_LANG     language used when unsure           (default: en)
+
+Setting a per-language detector turns on the language router: the document is
+identified (after confusable folding) and sent to the matching detector, with
+one shared zero-shot component. With none set the text ensemble is unchanged.
 
 IMAGE_EFFNET          checkpoint dir | off                (default: models/image-effnet/current)
 IMAGE_UNIVFD_PROBE    probe.pt path | off                 (default: models/image-univfd/current/probe.pt)
@@ -136,7 +145,30 @@ def _build_text(errors: dict):
         return None
     from .text.ensemble import TextEnsemble
 
-    return TextEnsemble(roberta, bino, _load_combiner("TEXT_COMBINER"), min_words=int(_env("TEXT_MIN_WORDS", "30")))
+    min_words = int(_env("TEXT_MIN_WORDS", "30"))
+    english = TextEnsemble(roberta, bino, _load_combiner("TEXT_COMBINER"), min_words=min_words)
+
+    # A second language is optional. Binoculars is zero-shot and multilingual,
+    # so it is shared rather than loaded twice -- on a 6 GB card a second copy
+    # would not fit alongside the rest.
+    extra: dict[str, object] = {}
+    for lang, var, comb in (("fr", "TEXT_ROBERTA_FR", "TEXT_COMBINER_FR"),
+                            ("es", "TEXT_ROBERTA_ES", "TEXT_COMBINER_ES")):
+        src = resolve_source(_env(var))
+        if not src:
+            continue
+        from .text.roberta import RobertaDetector
+
+        det = _try(errors, f"text.roberta.{lang}", lambda s=src: RobertaDetector(s, _device()))
+        if det is not None:
+            extra[lang] = TextEnsemble(det, bino, _load_combiner(comb), min_words=min_words)
+
+    if not extra:
+        return english
+
+    from .text.router import LanguageRoutedText
+
+    return LanguageRoutedText({"en": english, **extra}, default=_env("TEXT_DEFAULT_LANG", "en"))
 
 
 def build_image_components(errors: dict | None = None):
