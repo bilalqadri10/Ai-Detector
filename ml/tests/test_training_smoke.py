@@ -28,9 +28,18 @@ REPO = ML.parent
 PY = sys.executable
 
 
+#: Offline is deliberate -- the smoke test must not download anything. But
+#: transformers will still try to fetch an optimised activation kernel from the
+#: hub at the first training step, and in offline mode that raises instead of
+#: falling back, so training fails before it starts. Switching the kernels off
+#: is what the real training runs do too.
+OFFLINE = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "USE_HUB_KERNELS": "NO",
+           "HF_HUB_DISABLE_XET": "1", "PYTHONUTF8": "1"}
+
+
 def run(script, *args, env=None):
     res = subprocess.run([PY, str(ML / script), *map(str, args)], capture_output=True, text=True,
-                         env={**os.environ, **(env or {}), "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"})
+                         env={**os.environ, **(env or {}), **OFFLINE})
     assert res.returncode == 0, f"{script} failed:\n{res.stdout[-3000:]}\n{res.stderr[-6000:]}"
     return res.stdout
 

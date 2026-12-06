@@ -180,6 +180,10 @@ def main():
     )
     write_json(out / "metrics.json", {"best_val_auc": best, "history": history})
     write_run_manifest(out, config=vars(args), data_files=[args.data], metrics={"best_val_auc": best})
+
+    from eval.fit_diagnosis import run as diagnose_fit
+
+    diagnose_fit(out)
     print(f"best val AUC {best:.4f}; saved to {out}")
 
 

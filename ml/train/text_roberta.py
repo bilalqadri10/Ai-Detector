@@ -158,11 +158,19 @@ def main():
 
     trainer.save_model(str(out))
     tok.save_pretrained(str(out))
+    # the loss curves live in the checkpoints' trainer_state.json, which the
+    # next line deletes; keep them, because a run cannot be diagnosed for
+    # over- or underfitting after its history is gone
+    write_json(out / "training_log.json", trainer.state.log_history)
     shutil.rmtree(out / "checkpoints", ignore_errors=True)
     write_json(out / "detector.json", {"kind": "roberta", "version": args.version, "init": args.init, "max_len": args.max_len})
     write_json(out / "metrics.json", metrics)
     write_run_manifest(out, config=vars(args), data_files=[args.data], metrics=metrics)
     print(f"saved to {out}")
+
+    from eval.fit_diagnosis import run as diagnose_fit
+
+    diagnose_fit(out)
 
 
 if __name__ == "__main__":
