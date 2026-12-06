@@ -20,6 +20,7 @@ ml/
 ├── eval/fit_diagnosis.py  overfitting / underfitting verdict; every trainer runs it
 ├── eval/mixed_documents.py   part-human part-AI documents, synthetic or real
 ├── eval/language_id.py       the language router, which caps French accuracy
+├── eval/verify_dataset.py    row counts, split leakage and de-duplication, re-derived
 └── pipeline_fr.sh         the French steps below, in one command
 ```
 
@@ -154,6 +155,26 @@ python ml/train/fit_combiner.py --scores ml/artifacts/scores/image_val_none.parq
 Choose a prior from what is known about each component's failure mode. Choosing
 it by trying ratios against the held-out split turns that split into training
 data and the number it reports stops meaning anything.
+
+### Checking the corpora, and handing them over
+
+```bash
+python ml/eval/verify_dataset.py --root .          # the working data
+python scripts/export-dataset.py                  # a folder for someone to inspect
+```
+
+`verify_dataset.py` re-derives every published row count from the parquet
+files, then checks what the splits share. It exits non-zero only when a
+**fitted** split (`train` or `val`) shares a source document with another
+split; two evaluation splits sharing one is expected and is reported as such,
+because RAID gives a single human prompt a continuation from every generator
+and an attacked variant of each. Holding out Cohere, Cohere-chat and MPT-chat
+therefore holds out generators, not prompts: `test` and `heldout` share 392
+groups and no identical text. See `docs/DATASET.md` §1.2b.
+
+`export-dataset.py` writes a self-contained folder -- the three parquet files,
+per-split CSV samples that open in Excel, counts, checksums, example images and
+the reports -- to the Desktop, or to a path given as its one argument.
 
 ### Is the benchmark actually hard?
 

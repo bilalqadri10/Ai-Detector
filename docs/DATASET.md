@@ -21,16 +21,45 @@ Text, French: `ml/artifacts/data/text_fr.parquet` (232,737 rows).
 - Attacks include paraphrase, homoglyph, synonym, zero-width-space, misspelling.
 
 ### 1.2 Quantity
-- 177,095 documents in total after sampling and cleaning.
-- Train split: 80,744 documents, exactly balanced per class.
-- Validation split: 17,479 documents; test split: 17,845 documents.
-- Held-out unseen-generator split: 1,810 AI documents.
-- Adversarial attacked split: 59,217 documents.
-- HC3 contributed 72,348 rows; RAID contributed 104,747 rows.
-- Overall balance: 76,807 human (43.4%), 100,288 AI documents.
+
+The deployed English detector, `models/text-roberta/1.2.0`, trained on
+`ml/artifacts/data/text_v2.parquet`. These are that file's figures. An earlier
+build of 177,095 documents (`text.parquet`, train balanced to 80,744) trained
+versions 1.0.0 and 1.1.0 and is superseded; it is kept only so those runs stay
+reproducible.
+
+- 208,404 documents in total after sampling and cleaning.
+- Train split: 110,805 documents; 53,678 human and 57,127 AI, not forced even.
+- Validation split: 18,056 documents; test split: 18,463 documents.
+- Held-out unseen-generator split: 1,811 AI documents.
+- Adversarial attacked split: 59,269 documents.
+- HC3 contributed 91,550 rows; RAID contributed 116,854 rows.
+- Overall balance: 91,300 human (43.8%), 117,104 AI documents.
 - AI skew comes from RAID's many generator-attack combinations.
-- Median length 161 words; mean 194; maximum 12,498.
-- 36,194 distinct groups used as the anti-leakage unit.
+- Median length 139 words; mean 170; maximum 12,498; minimum 10.
+- 36,569 distinct groups used as the anti-leakage unit.
+- Two duplicate documents remain, both in train, both the same label.
+
+### 1.2b What the splits share, and what they do not
+
+Verified over the parquet itself, not asserted (`ml/eval/verify_dataset.py`):
+
+- `train` shares **zero** groups and zero identical documents with `val`,
+  `test`, `heldout` and `attacked`. No evaluation figure is inflated by a
+  document the model trained on.
+- `val` likewise shares nothing with the evaluation splits, so the combiner
+  and the thresholds fitted on it saw none of the text they are judged on.
+- The evaluation splits **do** share source prompts with each other: 392 groups
+  between `test` and `heldout`, 1,962 between `test` and `attacked`, 392
+  between `heldout` and `attacked`. No identical text in any pair.
+
+That last point follows from how RAID is built: one human prompt receives a
+continuation from each generator, and an attacked variant of each. Holding out
+Cohere, Cohere-chat and MPT-chat therefore holds out *generators*, not prompts.
+The consequence is that the test, held-out and attacked scores are not three
+independent samples — but comparing them is precisely a controlled comparison,
+the same prompts under a different generator, which is what the
+test-versus-held-out gap is meant to measure.
 
 ### 1.3 How it was labelled
 - Labels are source-derived, never human-annotated or crowdsourced.
@@ -171,6 +200,12 @@ Text, French: `ml/artifacts/data/text_fr.parquet` (232,737 rows).
 - Shard count capped by local disk and time budget.
 - Resize-by-half remains the weakest evaluation condition tested.
 - Real images come from ImageNet and CIFAR-10 only.
+- In GenImage the real photographs are JPEG and the generated images PNG, so
+  file format correlates with the label on disk. Format is never a model input,
+  only decoded pixels are, and §2.4's random JPEG re-encode at quality 60-100
+  with probability 0.5 exists to stop the detector reading compression
+  artefacts as evidence. The JPEG-75 evaluation holding at 0.996 is what shows
+  it worked; this is recorded because the correlation is visible in the files.
 
 ---
 
