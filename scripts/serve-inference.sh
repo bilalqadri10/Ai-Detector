@@ -49,8 +49,8 @@ export IMAGE_COMBINER="${IMAGE_COMBINER:-image-combiner/1.2.0/combiner.json}"
 # from confusable-folded text and shares one multilingual zero-shot component.
 if [ -d "models/text-roberta-fr/1.0.0" ]; then
   export TEXT_ROBERTA_FR="${TEXT_ROBERTA_FR:-text-roberta-fr/1.0.0}"
-  [ -f "models/text-combiner-fr/1.0.0/combiner.json" ] && \
-    export TEXT_COMBINER_FR="${TEXT_COMBINER_FR:-text-combiner-fr/1.0.0/combiner.json}"
+  [ -f "models/text-combiner-fr/1.1.0/combiner.json" ] && \
+    export TEXT_COMBINER_FR="${TEXT_COMBINER_FR:-text-combiner-fr/1.1.0/combiner.json}"
   export TEXT_DEFAULT_LANG="${TEXT_DEFAULT_LANG:-en}"
 fi
 
