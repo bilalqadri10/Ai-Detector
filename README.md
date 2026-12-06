@@ -61,7 +61,9 @@ confidently and wrongly. Setting a second detector turns on language routing,
 which identifies the language and picks the matching detector:
 
 ```bash
-TEXT_ROBERTA_FR=models/text-roberta-fr/1.0.0 TEXT_COMBINER_FR=models/text-combiner-fr/1.0.0/combiner.json INFERENCE_MODE=real python app.py
+export TEXT_ROBERTA_FR=models/text-roberta-fr/1.0.0
+export TEXT_COMBINER_FR=models/text-combiner-fr/1.0.0/combiner.json
+INFERENCE_MODE=real python app.py
 ```
 
 `/health` then lists both under `text.per_language`, and every response carries
