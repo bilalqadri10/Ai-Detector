@@ -89,6 +89,8 @@ export default function Report() {
   const result = sub.result;
   const isStub = result?.model_name?.startsWith('stub');
   const notes = result?.evidence?.notes?.filter((n) => !n.startsWith('Stub mode')) || [];
+  // present only when more than one language detector is loaded
+  const lang = result?.evidence?.language;
 
   return (
     <>
@@ -174,6 +176,14 @@ export default function Report() {
               <dl className="divide-y divide-slate-100">
                 <Detail label="Model">{result.model_name}</Detail>
                 <Detail label="Version" mono>{result.model_version}</Detail>
+                {lang && (
+                  <Detail label="Language">
+                    {lang.detected.toUpperCase()}
+                    {lang.confidence > 0
+                      ? ` (${Math.round(lang.confidence * 100)}% confident)`
+                      : ' (could not tell, used the default detector)'}
+                  </Detail>
+                )}
                 <Detail label="Inference time">{result.latency_ms} ms</Detail>
                 {sub.size != null && <Detail label="Size">{formatBytes(sub.size)}</Detail>}
                 <Detail label="SHA-256" mono>{sub.sha256}</Detail>

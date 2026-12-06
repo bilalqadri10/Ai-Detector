@@ -27,14 +27,22 @@ function segment(text, spans) {
 export default function TextEvidence({ text, evidence }) {
   const [show, setShow] = useState(true);
   const parts = useMemo(() => segment(text || '', evidence?.spans), [text, evidence]);
-  const flagged = (evidence?.spans || []).filter((s) => s.score >= 0.65).length;
-  const total = evidence?.spans?.length || 0;
+  // The service decides which sentences count as AI, at the same threshold it
+  // uses to call a document mixed, and reports the count in evidence.segments.
+  // Counting here against a different threshold let this line contradict the
+  // note below it ("2 of 4 sentences score as AI-generated" over "1 of 4
+  // sentences look machine-written"). Older results have no segments field.
+  const seg = evidence?.segments;
+  const total = seg?.n_sentences ?? evidence?.spans?.length ?? 0;
+  const flagged = seg?.n_ai_sentences ?? (evidence?.spans || []).filter((s) => s.score >= 0.65).length;
+  const mixed = Boolean(seg?.mixed);
 
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-slate-600">
           <span className="font-semibold text-slate-900">{flagged}</span> of {total} sentences look machine-written
+          {mixed && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">mixed authorship</span>}
         </p>
         <div className="flex items-center gap-4">
           <div className="hidden items-center gap-2 text-xs text-slate-500 sm:flex">
