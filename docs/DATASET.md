@@ -1,8 +1,9 @@
 # Dataset Report — Text and Image
 
 Figures taken from the built manifests, not from source papers.
-Text: `ml/artifacts/data/text.parquet` (177,095 rows).
+Text, English: `ml/artifacts/data/text.parquet` (177,095 rows).
 Image: `ml/artifacts/data/image.parquet` (100,722 rows).
+Text, French: `ml/artifacts/data/text_fr.parquet` (232,737 rows).
 
 ---
 
@@ -170,3 +171,72 @@ Image: `ml/artifacts/data/image.parquet` (100,722 rows).
 - Shard count capped by local disk and time budget.
 - Resize-by-half remains the weakest evaluation condition tested.
 - Real images come from ImageNet and CIFAR-10 only.
+
+---
+
+## 3. FRENCH TEXT DATASET
+
+Built because an English detector does not abstain on French: it answers
+confidently and wrongly. Built by `ml/data/build_text_fr.py`.
+
+### 3.1 What the data contains
+- Human-written and AI-written French prose, two public corpora.
+- Source one: HC3-French, human and ChatGPT question-answer pairs.
+- Source two: a multilingual machine-generated-text set, French portion.
+- Six domains: news, reddit, finance, open, medicine, wiki.
+- Three AI generators: ChatGPT, Command-R-Plus, Aya-23.
+- Unlike the English corpus, it holds part-human part-AI documents.
+- Those are human news articles an LLM rewrote in part, in place.
+- No adversarial attack split: attacks were not generated for French.
+
+### 3.2 Quantity
+- 232,737 documents in total after cleaning and de-duplication.
+- Train split: 186,191 documents; validation: 23,273; test: 23,273.
+- 188,569 human (81.0%), 44,168 AI or part-AI documents (19.0%).
+- By authorship: 188,569 human, 28,170 AI, 15,998 part-AI.
+- The multilingual set contributed 158,164 rows; HC3-French 74,573.
+- AI share by split: train 0.1895, validation 0.1918, test 0.1898.
+- Part-AI documents: 12,811 train, 1,588 validation, 1,599 test.
+- Median length 92 words; mean 132; maximum 8,034; minimum 20.
+- 163,896 distinct groups used as the anti-leakage unit.
+
+### 3.3 How it was labelled
+- Labels are source-derived, never human-annotated or crowdsourced.
+- HC3-French rule: human answer zero, ChatGPT answer one.
+- Multilingual set: an untouched original is human, label zero.
+- A partly rewritten document is label one, authorship "partial".
+- A fully rewritten document is label one, authorship "ai".
+- Rows marked unchanged by the source are discarded, not labelled.
+- Labelling part-AI documents as AI is a deliberate choice.
+- It teaches the detector that any machine passage counts.
+
+### 3.4 Preprocessing steps
+- The same normalisation rules as the English corpus, unchanged.
+- Accented characters preserved: they carry the language signal.
+- De-duplicate on SHA-256 of the normalised text; all 232,737 unique.
+- Drop any document shorter than twenty words.
+- Split 80/10/10 by group, not by individual row.
+- HC3-French groups formed from a hash of the question text.
+- Its entry_id column is only ever 0, 1 or 2, so it cannot group.
+- Grouping on it would have collapsed the corpus to three groups.
+- Split filling targets a row count per source, not a group count.
+- HC3-French groups are far larger, so group counts skew the sizes.
+
+### 3.5 Imbalance, and why it was not corrected
+- The English training split is balanced by sampling; this one is not.
+- Balancing the train split would discard 115,619 human documents.
+- The alternative, padding with unrelated French text, was rejected.
+- Unmatched human text reproduces the shortcut the English numbers show.
+- See `docs/FINETUNING_METRICS.md` §10.1 for that effect measured.
+- Instead the imbalance is kept and the combiner is refitted on it.
+- Model selection uses F1, not accuracy, which 81% human would reward.
+
+### 3.6 Remaining French limitations
+- One language added, not two: Spanish was dropped for want of data.
+- The best Spanish set found held about 52,000 documents, not 200,000.
+- Three generators only, against eleven in the English corpus.
+- No held-out-generator split, so cross-generator transfer is unmeasured.
+- No adversarial split, so attack robustness is unmeasured in French.
+- The news domain is 68% of the corpus; coverage is narrow.
+- Part-AI documents are in the train split, so a good test score on
+  them shows the labelling worked, not that a rule generalises.
