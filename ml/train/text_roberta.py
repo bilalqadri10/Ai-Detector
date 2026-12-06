@@ -43,7 +43,8 @@ def main():
     ap.add_argument("--grad-accum", type=int, default=4)
     ap.add_argument("--max-len", type=int, default=512)
     ap.add_argument("--max-train", type=int, default=0)
-    ap.add_argument("--max-val", type=int, default=5000)
+    ap.add_argument("--max-val", type=int, default=5000, help="0 = use the whole validation split")
+    ap.add_argument("--patience", type=int, default=2, help="early-stopping patience in evals")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
@@ -125,14 +126,31 @@ def main():
         seed=args.seed,
         dataloader_num_workers=2,
     )
-    trainer = Trainer(
+    # With --no-balance in build_text.py no training row is discarded, so the
+    # class ratio is corrected here instead: weight each class by its inverse
+    # frequency. On already-balanced data the weights are 1.0 and this is a
+    # no-op, so the same trainer serves both builds.
+    counts = train["label"].value_counts()
+    n0, n1 = int(counts.get(0, 0)), int(counts.get(1, 0))
+    cw = torch.tensor([(n0 + n1) / (2 * n0), (n0 + n1) / (2 * n1)], dtype=torch.float32)
+    print(f"class weights: human={cw[0]:.3f} ai={cw[1]:.3f}  (n0={n0}, n1={n1})")
+
+    class WeightedTrainer(Trainer):
+        def compute_loss(self, model, inputs, return_outputs=False, **kw):
+            labels = inputs.pop("labels")
+            out = model(**inputs)
+            loss = torch.nn.functional.cross_entropy(
+                out.logits, labels, weight=cw.to(out.logits.device))
+            return (loss, out) if return_outputs else loss
+
+    trainer = WeightedTrainer(
         model=model,
         args=targs,
         train_dataset=ds_train,
         eval_dataset=ds_val,
         data_collator=DataCollatorWithPadding(tok),
         compute_metrics=compute_metrics,
-        callbacks=[EarlyStoppingCallback(early_stopping_patience=1)],
+        callbacks=[EarlyStoppingCallback(early_stopping_patience=args.patience)],
     )
     trainer.train()
     metrics = trainer.evaluate()

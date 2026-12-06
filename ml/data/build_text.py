@@ -25,12 +25,39 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import assign_group_splits, md5_short, sample_per_group, sha256_file, write_json  # noqa: E402
 
-MIN_WORDS = 20
+# Lowered from 20. The detector was trained almost entirely on long documents
+# (median 148 words) and so predicted "human" for anything short -- the single
+# most visible failure in the product, and fatal for the browser extension,
+# which sees page paragraphs rather than essays.
+MIN_WORDS = 10
 _WS = re.compile(r"\n{3,}")
+_SPACE_BEFORE_PUNCT = re.compile(r"[ \t]+([,.;:!?%)\]}])")
+_SPACE_AFTER_OPEN = re.compile(r"([(\[{])[ \t]+")
+_CONTRACTION = re.compile(r"[ \t]+(n't|'s|'re|'ve|'ll|'d|'m)\b", re.IGNORECASE)
+_URL_TOKEN = re.compile(r"\bURL_\d+\b")
+_EMPTY_BRACKETS = re.compile(r"[(\[][ \t]*[)\]]")
+_MULTISPACE = re.compile(r"[ \t]{2,}")
 
 
 def clean(t) -> str:
-    return _WS.sub("\n\n", str(t).replace("\r\n", "\n")).strip()
+    """Normalise text so that *formatting* cannot stand in for detection.
+
+    HC3's human answers arrive pre-tokenised -- space before punctuation, split
+    contractions, `URL_n` placeholders -- while the model answers do not. On the
+    train split that gap is 85.9% vs 0.3% for " ." alone, and the single rule
+    "no space before comma => AI" scores 87.9% with no model at all.
+
+    Every rule below is applied to both classes, so it removes the artefact
+    without biasing either label.
+    """
+    s = str(t).replace("\r\n", "\n").replace("\\n", "\n")
+    s = _URL_TOKEN.sub("", s)
+    s = _EMPTY_BRACKETS.sub("", s)
+    s = _CONTRACTION.sub(r"\1", s)
+    s = _SPACE_BEFORE_PUNCT.sub(r"\1", s)
+    s = _SPACE_AFTER_OPEN.sub(r"\1", s)
+    s = _MULTISPACE.sub(" ", s)
+    return _WS.sub("\n\n", s).strip()
 
 
 def words(t: str) -> int:
@@ -126,11 +153,75 @@ def load_extra(spec: str):
     return out
 
 
+SHORT_BAND = 40  # words; the band the detector was blind to
+_SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
+
+
+def short_excerpts(train, fraction: float, seed: int):
+    """Duplicate a fraction of train rows as short excerpts, same label.
+
+    The detector saw almost no short text (7.7% of rows under 40 words) and so
+    answered "human" to anything brief. A truncated human paragraph is still
+    human and a truncated model paragraph is still machine-written, so the
+    label carries over unchanged; the excerpt simply teaches the model to judge
+    one or two sentences instead of a whole essay.
+
+    Excerpts inherit the parent's `group`, so they cannot leak across splits.
+    """
+    import numpy as np
+    import pandas as pd
+
+    if fraction <= 0:
+        return train.iloc[0:0]
+    rng = np.random.default_rng(seed)
+    wc = train["text"].map(words)
+
+    # Lowering MIN_WORDS pulled in many naturally short HUMAN answers (HC3),
+    # leaving the short band 72% human. Training on that would teach exactly
+    # the bug we are fixing -- "short means human". So the excerpts are
+    # generated per class to level the short band, not sampled uniformly.
+    natural = {lab: int(((train["label"] == lab) & (wc < SHORT_BAND)).sum())
+               for lab in (0, 1)}
+    budget = int(len(train) * fraction)
+    target = max(max(natural.values()), (sum(natural.values()) + budget) // 2)
+    print(f"short band (<{SHORT_BAND}w) before augmentation: {natural}; target {target}/class")
+
+    frames = []
+    for lab in (0, 1):
+        need = max(0, target - natural[lab])
+        if need == 0:
+            continue
+        pool = train[(train["label"] == lab) & (wc >= 45)]
+        if pool.empty:
+            continue
+        rows, guard = [], 0
+        # sample with replacement: a long document can yield several excerpts
+        while len(rows) < need and guard < need * 12:
+            r = pool.iloc[int(rng.integers(0, len(pool)))]
+            guard += 1
+            sents = [s for s in _SENT_SPLIT.split(r["text"].strip()) if s.strip()]
+            if len(sents) < 2:
+                continue
+            take = int(rng.integers(1, min(3, len(sents)) + 1))
+            start = int(rng.integers(0, max(1, len(sents) - take + 1)))
+            frag = " ".join(sents[start:start + take]).strip()
+            if not (MIN_WORDS <= words(frag) < SHORT_BAND):
+                continue
+            rows.append({**r.to_dict(), "text": frag})
+        frames.append(pd.DataFrame(rows))
+
+    out = pd.concat(frames, ignore_index=True) if frames else train.iloc[0:0]
+    out = out.drop_duplicates("text")
+    print(f"short-excerpt augmentation: +{len(out)} rows "
+          f"(labels {dict(out['label'].value_counts()) if len(out) else {}})")
+    return out
+
+
 def main():
     import numpy as np
     import pandas as pd
 
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)  # noqa: E501
     ap.add_argument("--out", default="ml/artifacts/data/text.parquet")
     ap.add_argument("--no-hc3", action="store_true")
     ap.add_argument("--hc3-max-per-label", type=int, default=0, help="0 = all")
@@ -141,6 +232,10 @@ def main():
     ap.add_argument("--heldout-generators", nargs="*", default=["cohere", "cohere-chat", "mpt-chat"])
     ap.add_argument("--extra", action="append", default=[], help="name=path.csv (text,label[,generator]) -> held-out")
     ap.add_argument("--max-train", type=int, default=0)
+    ap.add_argument("--no-balance", action="store_true",
+                    help="keep every train row; trainer compensates with a weighted loss")
+    ap.add_argument("--short-aug", type=float, default=0.0,
+                    help="fraction of train rows to duplicate as a short excerpt (0 = off)")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
@@ -167,12 +262,19 @@ def main():
     for spec in args.extra:
         df = pd.concat([df, load_extra(spec)], ignore_index=True)
 
-    # balance classes in train (downsample the majority class)
     train = df[df["split"] == "train"]
-    n = train["label"].value_counts().min()
-    train = sample_per_group(train, "label", n, args.seed)
+    if args.no_balance:
+        # Keep every training row and let the trainer correct the class ratio
+        # with a weighted loss, rather than discarding the majority class.
+        print(f"train kept unbalanced: {dict(train['label'].value_counts())}")
+    else:
+        n = train["label"].value_counts().min()
+        train = sample_per_group(train, "label", n, args.seed)
     if args.max_train and len(train) > args.max_train:
         train = train.sample(args.max_train, random_state=args.seed)
+    if args.short_aug > 0:
+        train = pd.concat([train, short_excerpts(train, args.short_aug, args.seed)],
+                          ignore_index=True)
     df = pd.concat([train, df[df["split"] != "train"]], ignore_index=True)
     df["id"] = df["source"] + "-" + df["text"].map(lambda t: md5_short(t))
     df = df[["id", "text", "label", "generator", "source", "domain", "group", "attack", "split"]]
