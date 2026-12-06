@@ -4,6 +4,12 @@ Multi-modal detection of AI-generated content with evidence for every verdict.
 **Implemented so far:** text and image detection end to end (inference service, API + worker, web app, training pipeline).
 **Planned:** video and the Chrome extension.
 
+**Accepts** pasted text, a URL, an image (JPEG/PNG/WebP/GIF/BMP/TIFF) or a
+document (PDF, DOCX, ODT, RTF, Markdown, plain text). A document's text layer
+is extracted and judged as text, so a PDF reports which of its sentences read
+as machine-written. A scanned PDF with no text layer is rejected rather than
+guessed at, and a legacy `.doc` is reported as needing conversion.
+
 ```
 packages/schema/      unified response envelope (JSON Schema): the contract between all services
 services/inference/   Python/Flask: detectkit (RoBERTa, Binoculars-style, EfficientNet-B4 + Grad-CAM, CLIP UnivFD, combiner)
@@ -48,6 +54,23 @@ With no trained models yet, text uses the public `roberta-base-openai-detector` 
 Binoculars-style score (about 2.5 GB of downloads on first start). Image needs either a trained model or
 the UnivFD baseline weights (see `models/README.md`). Train your own with `ml/README.md`.
 
+### More than one language
+
+A detector fine-tuned on English does not abstain on French: it answers
+confidently and wrongly. Setting a second detector turns on language routing,
+which identifies the language and picks the matching detector:
+
+```bash
+TEXT_ROBERTA_FR=models/text-roberta-fr/1.0.0 TEXT_COMBINER_FR=models/text-combiner-fr/1.0.0/combiner.json INFERENCE_MODE=real python app.py
+```
+
+`/health` then lists both under `text.per_language`, and every response carries
+`evidence.language` saying which detector judged the document and how sure the
+identifier was. Language is read from confusable-folded text, so homoglyph
+substitution cannot be used to choose which model judges a document. The
+zero-shot component is multilingual and shared between languages rather than
+loaded twice. With nothing set, the text path is unchanged.
+
 ## Full stack (Docker)
 
 ```bash
@@ -69,7 +92,7 @@ npm run build:web
 |---|---|---|
 | POST | `/v1/auth/register`, `/v1/auth/login`, `/v1/auth/refresh` | RS256 JWT access (1 h) + refresh (7 d) |
 | GET | `/v1/auth/me` | |
-| POST | `/v1/detect` | multipart `file`, or JSON `{text}` / `{url}`. 200 with the result when done within ~2.5 s, else 202 |
+| POST | `/v1/detect` | multipart `file` (image or document), or JSON `{text}` / `{url}`. 200 with the result when done within ~2.5 s, else 202 |
 | POST | `/v1/lookup` | `{sha256}`: reuse a cached verdict (extension fast path) |
 | GET | `/v1/jobs/:id` | polling status |
 | GET / DELETE | `/v1/submissions`, `/v1/submissions/:id` | history (cursor pagination, filters) and full report |
@@ -78,6 +101,7 @@ npm run build:web
 | GET | `/v1/files/*` | short-lived signed media / heatmap URLs |
 | GET | `/health`, `/metrics` | Prometheus metrics |
 
-Security measures: server-side MIME sniffing, SSRF guard (private-IP blocking at connect time, redirect
+Security measures: server-side MIME sniffing (a document's declared type is
+never trusted), SSRF guard (private-IP blocking at connect time, redirect
 re-validation, size and time caps), optional Google Safe Browsing check, bcrypt (cost 12), per-tier rate
 limits, an audit log, media retention (MongoDB TTL + storage sweeper), and HMAC-signed file URLs.
