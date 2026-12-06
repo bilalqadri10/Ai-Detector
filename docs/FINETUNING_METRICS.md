@@ -516,6 +516,93 @@ passages is the failure the system exists to prevent.
 
 ---
 
+## 11. Two faults the validation split could not show
+
+Both were found by asking whether the models were overfitted. One was, one was
+not, and neither answer was visible in the metric the training run printed.
+
+### 11.1 The text detector is not overfitted; it is overconfident
+
+Leave-one-generator-out inside the validation split — fit on seven of its eight
+AI generators, score the eighth, repeat — gives **0.997 to 0.999** at every
+regularisation strength, worst single generator (mpt) 0.988. That agrees with
+the held-out column in §2: 0.999 on generators never trained on. The text model
+generalises.
+
+What it does instead is claim near-certainty about everything. 80% of its
+outputs sit beyond 0.99 or below 0.01. Dividing the combiner's coefficients by
+2 is temperature scaling, which cannot reorder anything:
+
+| Split | AUC before → after | F1 before → after | Saturated before → after |
+|---|---|---|---|
+| test | 0.9995 → 0.9995 | 0.9938 → 0.9938 | 80.0% → **0.1%** |
+| heldout | 0.9991 → 0.9991 | 0.9901 → 0.9901 | 80.3% → **0.1%** |
+| attacked | 0.9878 → 0.9878 | 0.9372 → 0.9372 | 64.8% → **0.1%** |
+
+Identical accuracy, honest probabilities, no cost. `text-combiner` 1.2.0.
+
+This does **not** revive the abstention band of §10.2. No temperature does:
+band occupancy goes from 0.9% at T=4 to 49.5% at T=8, because the logits are
+bimodal with a wide gap and the corpus holds almost no genuinely ambiguous
+documents. That is why the per-sentence rule, not a threshold change, was the
+right fix — threshold tuning could not have worked.
+
+### 11.2 The image combiner was fitted on one generator
+
+The image EfficientNet **is** overfitted, and §3 already reports it: 0.996 on
+test, 0.408 on generators held out of training, worse than chance.
+
+The part not previously noticed is what that did to the ensemble. The image
+validation split contains exactly one generator family — `sd-v1.4` and
+`sd-v1.4-cifake` are the same generator from two collections — so the combiner
+never saw a second generator and could not learn that EfficientNet's confidence
+is generator-specific. A free fit gave it 65% of the standardised weight (4.56
+against the probe's 2.42). Correct on validation; wrong everywhere else. The
+result was a combiner **worse than its own best component** on unseen
+generators:
+
+| On unseen generators | AUC |
+|---|---:|
+| UnivFD probe alone | 0.874 |
+| Fixed 50/50 weights | 0.800 |
+| Learned combiner 1.1.0 | **0.706** |
+
+The fix fixes the ratio at 2:1 in favour of the probe and fits only the scale
+and intercept on validation. The ratio was chosen on the reasoning that
+EfficientNet's failure mode is known and measured while a frozen CLIP backbone
+with a linear head has little capacity to memorise — **not** by trying ratios
+against the held-out split, which would have converted that column from a
+measurement into a fit. The held-out split was touched once, after the ratio
+was decided:
+
+| Image combiner | test AUC | test F1 | unseen-gen AUC | unseen-gen F1 |
+|---|---:|---:|---:|---:|
+| 1.1.0, free fit | 0.9972 | 0.9726 | 0.7056 | 0.4177 |
+| **1.2.0, prior** | 0.9953 | 0.9669 | **0.8422** | **0.6150** |
+
+0.002 AUC on the easy split buys **0.137 AUC and 0.197 F1** where it matters.
+1.2.0 still trails the probe alone on unseen generators (0.842 against 0.874)
+while beating it comfortably on test (0.995 against 0.979), which is the point
+of an ensemble: most of the generalist's robustness, and the supervised
+model's precision where it is trustworthy.
+
+### 11.3 What this changes about reading §1 to §3
+
+A single in-distribution number cannot distinguish a model that learnt the task
+from one that learnt its training generators; §3's image row and §2's text row
+look similar and mean opposite things. `ml/eval/fit_diagnosis.py` now runs at
+the end of every training run and writes `fit_diagnosis.json` beside the model,
+checking the loss curves, the train/validation gap, and the drop from test to
+held-out generators, which is the check that catches what the others miss.
+
+Its first live use found that the French run overfitted in its third epoch
+(validation loss 0.0255 at epoch 2, 0.0539 at epoch 3) and that the best
+checkpoint was restored, so the saved weights are the good ones and the cost
+was 80 minutes of wasted GPU time. Two epochs is the right number for that
+corpus.
+
+---
+
 ## 9. Limitations
 
 1. **The image "before" column does not exist** (§3). An ImageNet classifier has
@@ -548,3 +635,9 @@ passages is the failure the system exists to prevent.
    text in place — are the honest test, and need the French detector before
    they can be scored. `ml/eval/mixed_documents.py --kind-column kind` runs
    that measurement; it has not been run yet.
+11. **`text-combiner` 1.2.0 and `image-combiner` 1.2.0 are measured but are not
+   the deployed default** (§11). The service must be started with them
+   explicitly; see `models/README.md`.
+12. **The image fix is a prior, not a cure.** EfficientNet still scores 0.408
+   on unseen generators (§11.2). The combiner routes around that rather than
+   repairing it, which would need training on more generator families.

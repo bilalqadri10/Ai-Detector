@@ -30,3 +30,38 @@ It uses CLIP ViT-L/14 (`open_clip` `ViT-L-14` / `openai`, about 1.7 GB, download
 
 Every verdict records `model_name` + `model_version` (the combiner's `version`), so bump the version
 whenever any component changes.
+
+## Combiner versions, and why to use 1.2.0
+
+| Version | Text | Image |
+|---|---|---|
+| 1.1.0 | free fit on validation | free fit on validation |
+| **1.2.0** | **same fit, temperature 2** | **generalist-weighted prior, 2:1** |
+
+Both 1.2.0 combiners are fitted on the validation split exactly as before. Each
+corrects a fault that validation data could not reveal, and each was measured
+against the held-out split once, after the change was decided.
+
+**Text 1.2.0 — calibration.** 1.1.0 put 80% of its outputs beyond 0.99 or below
+0.01, so it claimed near-certainty on almost every document. Dividing the
+coefficients by 2 is temperature scaling: it cannot change the ranking, so AUC
+and F1 are identical to four decimals on test, held-out and attacked, while
+saturation falls from 80.0% to 0.1%. There is no accuracy cost and the
+probabilities become honest.
+
+**Image 1.2.0 — a prior favouring the generalist.** The image validation split
+holds one generator family (SD v1.4), so a free fit gave EfficientNet 65% of the
+weight. That is right on validation and wrong anywhere else: on generators held
+out of training EfficientNet scores 0.408, worse than chance, while the
+frozen-backbone UnivFD probe holds 0.874. 1.2.0 fixes the ratio at 2:1 in the
+probe's favour and fits only the scale and intercept.
+
+| Image combiner | test AUC | unseen-generator AUC | unseen-generator F1 |
+|---|---:|---:|---:|
+| 1.1.0, free fit | 0.9972 | 0.7056 | 0.4177 |
+| **1.2.0, prior** | 0.9953 | **0.8422** | **0.6150** |
+
+0.002 AUC on the easy split buys 0.137 on generators nobody trained on. The
+ratio was chosen because EfficientNet's failure mode is known and measured and
+the probe's is not — never by trying ratios against the held-out split, which
+would have made that column meaningless.
