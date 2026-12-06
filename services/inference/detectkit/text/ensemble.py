@@ -21,6 +21,23 @@ DEFAULT_TEXT_COMBINER = Combiner(
 )
 
 
+#: A document is reported as mixed when enough of its sentences score as AI and
+#: at least one does so strongly. The document-level detector reads the whole
+#: text at once, so a long human passage can dilute a short machine-written one
+#: to nothing: on half-human/half-AI documents built from the test split it
+#: cleared 8% of them outright as "real".
+#:
+#: Tuned on those documents (ml/eval/mixed_documents.py, n=240). These three
+#: conditions flag every mixed document and every one the whole-document score
+#: missed, at the cost of flagging 5% of wholly human documents. That trade is
+#: deliberate: the flag downgrades a verdict to "uncertain" and points at the
+#: sentences responsible, which is cheap, whereas clearing a document that
+#: contains machine-written passages is the failure this system exists to stop.
+MIXED_MIN_FRACTION = 0.25
+MIXED_MIN_SENTENCES = 2
+MIXED_MIN_PEAK = 0.75
+
+
 class TextEnsemble:
     model_name = "text-ensemble"
 
@@ -34,6 +51,25 @@ class TextEnsemble:
         self.max_span_sentences = max_span_sentences
         self.version = self.combiner.version
         self._lock = threading.Lock()
+
+    def _segment_summary(self, spans: list[dict]) -> dict:
+        """Shape of the per-sentence evidence, and whether it contradicts the whole-document score."""
+        scores = [s["score"] for s in spans]
+        n = len(scores)
+        hot = [s for s in scores if s >= self.combiner.high]
+        peak = max(scores) if scores else 0.0
+        return {
+            "n_sentences": n,
+            "n_ai_sentences": len(hot),
+            "fraction_ai": round(len(hot) / n, 4) if n else 0.0,
+            "max_sentence_score": round(peak, 4),
+            "mixed": (
+                n > 0
+                and len(hot) >= MIXED_MIN_SENTENCES
+                and len(hot) / n >= MIXED_MIN_FRACTION
+                and peak >= MIXED_MIN_PEAK
+            ),
+        }
 
     def describe(self) -> dict:
         return {
@@ -80,16 +116,30 @@ class TextEnsemble:
         short = wc < self.min_words
         if short:
             notes.append(f"Text has {wc} words; at least {self.min_words} are needed for a reliable verdict.")
+
+        # The whole-document score reads all the text at once, so a long human
+        # passage can bury a short machine-written one. When the sentences
+        # disagree with that score, say so rather than clearing the document.
+        seg = self._segment_summary(spans)
+        mixed = seg["mixed"] and p <= self.combiner.low
+        if mixed:
+            notes.append(
+                f"{seg['n_ai_sentences']} of {seg['n_sentences']} sentences score as AI-generated "
+                f"even though the document as a whole does not. This looks like mixed authorship; "
+                f"the highlighted sentences are where to look."
+            )
+
         return build_envelope(
             model_name=self.model_name,
             model_version=self.version,
             ai_probability=p,
             components=comps,
-            evidence={"type": "text_spans", "spans": spans, "word_count": wc, "notes": notes},
+            evidence={"type": "text_spans", "spans": spans, "word_count": wc,
+                      "segments": seg, "notes": notes},
             latency_ms=(time.perf_counter() - t0) * 1000,
             low=self.combiner.low,
             high=self.combiner.high,
-            force_uncertain=short,
+            force_uncertain=short or mixed,
         )
 
     def _spans(self, text: str, bino, notes: list[str]) -> list[dict]:

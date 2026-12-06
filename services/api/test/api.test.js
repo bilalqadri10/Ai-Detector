@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import request from 'supertest';
 import { Submission } from '../src/models/index.js';
-import { PNG, TEXT, makeTestApp } from './helpers.js';
+import { DOCX_MIME, PNG, TEXT, docxOf, makeTestApp } from './helpers.js';
 
 let ctx;
 let token;
@@ -86,10 +86,35 @@ describe('detection', () => {
   });
 
   it('rejects unsupported files and bad bodies', async () => {
-    const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n');
-    assert.equal((await request(ctx.app).post('/v1/detect').set(auth()).attach('file', pdf, 'doc.pdf')).status, 415);
+    // a legacy .doc is recognised but unreadable: say so rather than "unsupported"
+    const doc = Buffer.from('\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1' + '\0'.repeat(512), 'binary');
+    const res = await request(ctx.app).post('/v1/detect').set(auth()).attach('file', doc, 'old.doc');
+    assert.equal(res.status, 415);
+    assert.match(res.body.error.message, /\.docx or PDF/);
     assert.equal((await request(ctx.app).post('/v1/detect').set(auth()).send({})).status, 400);
     assert.equal((await request(ctx.app).post('/v1/detect').set(auth()).send({ text: 'a', url: 'https://x.com/a.png' })).status, 400);
+  });
+
+  it('refuses a PDF with no text layer instead of scoring an empty string', async () => {
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n');
+    const res = await request(ctx.app).post('/v1/detect').set(auth()).attach('file', pdf, 'scan.pdf');
+    assert.equal(res.status, 400);
+    assert.match(res.body.error.message, /text|read/i);
+  });
+
+  it('scores a DOCX as text, keeping the document mime', async () => {
+    const prose =
+      'The committee reviewed the quarterly submission in detail and agreed that the ' +
+      'proposed schedule was workable. Several members asked for clarification on the ' +
+      'budget line covering external contractors, which the chair undertook to provide ' +
+      'before the next meeting of the working group.';
+    const res = await request(ctx.app)
+      .post('/v1/detect').set(auth())
+      .attach('file', await docxOf(prose), 'minutes.docx');
+    assert.equal(res.status, 200);
+    assert.equal(res.body.modality, 'text');
+    assert.equal(res.body.mime, DOCX_MIME);
+    assert.ok(res.body.preview.startsWith('The committee reviewed'));
   });
 
   it('blocks URLs pointing at private addresses (SSRF)', async () => {

@@ -26,3 +26,6 @@ Thumbs.db
 
 # FYP document build scratch (rasterised page previews)
 docs/fyp/preview/
+
+# Office lock files left behind when a document is open
+~$*

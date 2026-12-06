@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { Submission } from '../models/index.js';
 import { sha256 } from '../lib/crypto.js';
 import { AppError, ah, badRequest } from '../lib/errors.js';
+import { extractText } from '../lib/document.js';
 import { isTextFilename, sniff } from '../lib/filetype.js';
 import { checkUrlSafety } from '../lib/safebrowsing.js';
 import { safeFetch } from '../lib/ssrf.js';
@@ -44,11 +45,29 @@ export function detectRoutes({ config, storage, queue, signer, settings, auth, l
     return { modality: 'text', source, text: normalised, mime: 'text/plain', filename, size: Buffer.byteLength(normalised) };
   }
 
+  /**
+   * A PDF/DOCX/ODT/RTF upload is scored as text. The extracted prose becomes
+   * the submission's text, but the original mime and filename are kept so the
+   * history shows what was uploaded rather than an anonymous blob of text.
+   */
+  async function documentInput(buffer, mime, source, filename, url) {
+    const doc = await extractText(buffer, mime, { maxChars: config.maxTextChars });
+    const input = { ...textInput(doc.text, source, filename), mime, document: {
+      mime,
+      pages: doc.totalPages ?? null,
+      pagesRead: doc.pages ?? null,
+      truncated: doc.truncated,
+      characters: doc.text.length,
+    } };
+    return url ? { ...input, url } : input;
+  }
+
   async function resolveInput(req) {
     if (req.file) {
       const name = req.file.originalname || 'upload';
       const t = await sniff(req.file.buffer, { allowText: isTextFilename(name) });
       if (t.modality === 'text') return textInput(t.text, 'upload', name);
+      if (t.modality === 'document') return documentInput(req.file.buffer, t.mime, 'upload', name);
       return { modality: t.modality, source: 'upload', buffer: req.file.buffer, mime: t.mime, filename: name, size: req.file.size };
     }
     const body = detectBody.parse(req.body ?? {});
@@ -59,11 +78,12 @@ export function detectRoutes({ config, storage, queue, signer, settings, auth, l
     const fetched = await safeFetch(body.url, { maxBytes: config.maxUploadBytes });
     const ct = fetched.contentType.split(';')[0].trim().toLowerCase();
     if (ct === 'text/html' || ct === 'application/xhtml+xml') {
-      throw new AppError(422, 'unsupported_url', 'Only direct links to media files (images or .txt) are supported, not web pages');
+      throw new AppError(422, 'unsupported_url', 'Only direct links to files (images, documents or .txt) are supported, not web pages');
     }
     const name = decodeURIComponent(path.posix.basename(new URL(fetched.finalUrl).pathname)) || 'remote';
     const t = await sniff(fetched.buffer, { allowText: ct.startsWith('text/plain') || isTextFilename(name) });
     if (t.modality === 'text') return { ...textInput(t.text, 'url', name), url: body.url };
+    if (t.modality === 'document') return documentInput(fetched.buffer, t.mime, 'url', name, body.url);
     return { modality: t.modality, source: 'url', url: body.url, buffer: fetched.buffer, mime: t.mime, filename: name, size: fetched.buffer.length };
   }
 

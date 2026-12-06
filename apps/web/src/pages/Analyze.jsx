@@ -12,7 +12,7 @@ const TABS = [
   { id: 'file', label: 'Upload file', icon: UploadCloud },
   { id: 'url', label: 'From URL', icon: Link2 },
 ];
-const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/bmp,.txt';
+const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/bmp,application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,application/vnd.oasis.opendocument.text,.odt,application/rtf,.rtf,.txt,.md';
 const MIN_WORDS = 30;
 const MAX_MB = 25;
 
@@ -70,7 +70,8 @@ function FileDrop({ file, onFile }) {
     >
       <UploadCloud className="mb-3 h-8 w-8 text-slate-400" />
       <p className="text-sm font-medium text-slate-700">Drop a file here or click to browse</p>
-      <p className="mt-1 text-xs text-slate-500">PNG, JPEG, WebP, GIF, BMP or .txt · up to {MAX_MB} MB</p>
+      <p className="mt-1 text-xs text-slate-500">Images (PNG, JPEG, WebP, GIF, BMP) or documents (PDF, DOCX, ODT, RTF, .txt) · up to {MAX_MB} MB</p>
+      <p className="mt-1 text-xs text-slate-400">Text is extracted from documents and scored by the text detector.</p>
       <input ref={input} type="file" accept={ACCEPT} className="hidden" onChange={(e) => onFile(e.target.files?.[0] || null)} />
     </button>
   );
