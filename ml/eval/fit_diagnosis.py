@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -61,25 +62,28 @@ def _series(model_dir: Path) -> tuple[list[dict], str]:
     log = model_dir / "training_log.json"
     if log.exists():  # transformers Trainer: log_history
         hist = json.loads(log.read_text(encoding="utf-8"))
-        by_epoch: dict[float, dict] = {}
+        # Evaluations are kept in log order, NOT keyed by epoch. With
+        # load_best_model_at_end the Trainer runs one more evaluate() after
+        # restoring the best checkpoint and logs it under the final epoch
+        # number, so keying by epoch lets that record overwrite the real last
+        # epoch -- which hides the very overfitting the restore just rescued.
+        out, pending = [], []
         for row in hist:
-            e = row.get("epoch")
-            if e is None:
+            if "loss" in row and "eval_loss" not in row:
+                pending.append(float(row["loss"]))
                 continue
-            rec = by_epoch.setdefault(round(float(e), 4), {"epoch": float(e)})
-            if "loss" in row:
-                rec.setdefault("train_losses", []).append(float(row["loss"]))
+            if "eval_loss" not in row and "eval_auc" not in row:
+                continue
+            rec = {"epoch": float(row.get("epoch") or len(out) + 1)}
+            if pending:
+                rec["train_loss"] = sum(pending) / len(pending)
+                pending = []
             for src, dst in (("eval_loss", "eval_loss"), ("eval_auc", "auc"),
                              ("eval_f1", "f1"), ("eval_accuracy", "accuracy")):
                 if src in row:
                     rec[dst] = float(row[src])
-        out = []
-        for rec in sorted(by_epoch.values(), key=lambda r: r["epoch"]):
-            losses = rec.pop("train_losses", None)
-            if losses:
-                rec["train_loss"] = sum(losses) / len(losses)
             out.append(rec)
-        return [r for r in out if "eval_loss" in r or "auc" in r], "training_log.json"
+        return out, "training_log.json"
 
     metrics = model_dir / "metrics.json"
     if metrics.exists():  # the image trainers write their own history
@@ -125,18 +129,38 @@ def diagnose(model_dir: Path, scores_dir: Path | None = None) -> dict:
     evals = [r for r in series if r.get("eval_loss") is not None]
     if len(evals) >= 2:
         losses = [r["eval_loss"] for r in evals]
-        best, final = min(losses), losses[-1]
-        if final > best * (1 + LOSS_RISE):
+        best_i = min(range(len(losses)), key=lambda i: losses[i])
+        best = losses[best_i]
+        after = losses[best_i + 1:]
+        # A trailing record equal to the best is the post-restore evaluation, not
+        # another epoch of training. Compared loosely on purpose: the Trainer
+        # rounds the losses it logs to four decimals while the final evaluate()
+        # returns full precision, so 0.0255 and 0.025503... are the same number
+        # recorded twice.
+        restored = bool(after) and math.isclose(after[-1], best, rel_tol=5e-3, abs_tol=1e-6)
+        trajectory = after[:-1] if restored else after
+        worst_after = max(trajectory) if trajectory else None
+
+        if worst_after is not None and worst_after > best * (1 + LOSS_RISE):
             flags.append("overfitting")
             findings.append(
-                f"Validation loss rose from its best {best:.4f} to {final:.4f} by the last "
-                f"epoch, while training continued. The epochs after the best one were spent "
-                f"memorising.")
-        elif len(losses) >= 2 and losses[-2] - final > STILL_FALLING * abs(losses[-2]):
+                f"Validation loss rose from its best {best:.4f} (epoch {evals[best_i]['epoch']:g}) "
+                f"to {worst_after:.4f} in a later epoch while training loss kept falling. The "
+                f"epochs after the best one were spent memorising.")
+            if restored:
+                findings.append(
+                    "The best checkpoint was restored before saving, so the model on disk is the "
+                    "good one and this costs accuracy only in wasted epochs. Train for "
+                    f"{evals[best_i]['epoch']:g} epochs next time.")
+            else:
+                findings.append(
+                    "No best-checkpoint restore is visible in the history, so the saved weights "
+                    "may be the overfitted ones. Check load_best_model_at_end.")
+        elif not restored and len(losses) >= 2                 and losses[-2] - losses[-1] > STILL_FALLING * abs(losses[-2]):
             flags.append("underfitting")
             findings.append(
                 f"Validation loss was still falling at the end ({losses[-2]:.4f} to "
-                f"{final:.4f}). The run stopped before the model finished learning; more "
+                f"{losses[-1]:.4f}). The run stopped before the model finished learning; more "
                 f"epochs would likely help.")
 
     withauc = [r for r in series if r.get("auc") is not None]
