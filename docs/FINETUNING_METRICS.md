@@ -449,6 +449,15 @@ Measured over 240 documents built from the test split
 
 Zero abstentions in 240 documents, and 8% of mixed documents cleared as real.
 
+One caveat on that table: the generator joined the two halves with a literal
+`
+
+` rather than a blank line, so the seam was visible as text. The fault is
+fixed in `ml/eval/mixed_documents.py` and the run will be repeated; the
+direction of the result does not depend on it (the per-sentence scores, which
+drive the rule, are computed sentence by sentence), but the exact percentages
+above are from the flawed seam and should be read as approximate.
+
 The sentence scores separate the cases cleanly even where the document score
 fails — 0.59 against 0.073 — so the verdict now reads them. A document is
 reported as mixed when at least two sentences score as AI, they are at least a
@@ -487,6 +496,9 @@ passages is the failure the system exists to prevent.
    documents because the detector is saturated. The mixed-document rule now
    covers the case that mattered, but the band itself remains unusable until
    the detector is calibrated.
-10. **The mixed-document rule is tuned on 240 synthetic concatenations.** Real
-   part-human documents (the 15,998 `partial` rows in the French corpus) have
-   not yet been used to validate it.
+10. **The mixed-document rule is tuned on 240 synthetic concatenations**, and
+   with a flawed seam (§10.2). Real part-human documents — the 15,998
+   `partial` rows in the French corpus, where an LLM rewrote part of a human
+   text in place — are the honest test, and need the French detector before
+   they can be scored. `ml/eval/mixed_documents.py --kind-column kind` runs
+   that measurement; it has not been run yet.

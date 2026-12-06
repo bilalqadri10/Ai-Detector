@@ -1,16 +1,25 @@
 """Measure how the text verdict behaves on part-human, part-AI documents.
 
-The corpus contains only documents that are wholly human or wholly machine
-written, so the detector was never evaluated on the case a user is most likely
-to bring it: a human draft with some paragraphs pasted in from a chatbot. This
-script builds that case from the test split, scores it through the running
-inference service, and reports both the document verdict and the distribution
-of per-sentence scores the service already returns.
+The English corpus contains only documents that are wholly human or wholly
+machine written, so the detector was never evaluated on the case a user is most
+likely to bring it: a human draft with some paragraphs pasted in from a chatbot.
 
-    python ml/eval/mixed_documents.py --n 100 --out ml/artifacts/reports/mixed.json
+Two ways to get that case, and they test different things:
 
-Controls (pure human, pure AI) are scored alongside, so the false-positive cost
-of any rule derived from these numbers is measurable rather than assumed.
+* **synthetic** (default) -- concatenate a human and a machine document from
+  the test split. The seam is abrupt and the halves are on different topics,
+  so this measures the mechanism, generously.
+* **real** (`--kind-column kind`) -- documents that genuinely are part human
+  and part machine. The French corpus carries 15,998, where an LLM rewrote
+  part of a human text in place: same topic, same voice, no seam. This is the
+  honest test, and the one a rule tuned on synthetic documents can fail.
+
+Either way the controls (pure human, pure AI) are scored alongside, so the
+false-positive cost of any rule derived from the numbers is measurable rather
+than assumed.
+
+    python ml/eval/mixed_documents.py --n 100
+    python ml/eval/mixed_documents.py --data ml/artifacts/data/text_fr.parquet         --kind-column kind --n 100
 """
 from __future__ import annotations
 
@@ -68,6 +77,10 @@ def main() -> int:
     ap.add_argument("--split", default="test")
     ap.add_argument("--n", type=int, default=100, help="documents per group")
     ap.add_argument("--high", type=float, default=0.5, help="span threshold counted as AI")
+    ap.add_argument("--kind-column", default=None,
+                    help="column naming each document's authorship (e.g. 'kind' in the French "
+                         "corpus). Given, real part-AI documents are used instead of synthetic "
+                         "concatenations.")
     ap.add_argument("--half-chars", type=int, default=1200,
                     help="characters taken from each half of a mixed document")
     ap.add_argument("--url", default=URL)
@@ -76,28 +89,56 @@ def main() -> int:
     args = ap.parse_args()
 
     d = pd.read_parquet(args.data)
-    d = d[(d.split == args.split) & (d.attack == "none")]
-    human = d[d.label == 0].text.tolist()
-    ai = d[d.label == 1].text.tolist()
+    d = d[d.split == args.split]
+    if "attack" in d.columns:
+        d = d[d.attack == "none"]
     rng = random.Random(args.seed)
-    rng.shuffle(human)
-    rng.shuffle(ai)
-    if len(human) < 2 * args.n or len(ai) < 2 * args.n:
-        print("not enough documents in the split for this --n")
-        return 1
+    whole = 2 * args.half_chars
 
-    groups: dict[str, list[str]] = {
-        # the case under test: a human document with an AI passage inside it
-        "mixed_human_then_ai": [
-            trim(human[i], args.half_chars) + "\n\n" + trim(ai[i], args.half_chars)
-            for i in range(args.n)],
-        "mixed_ai_then_human": [
-            trim(ai[i + args.n], args.half_chars) + "\n\n" + trim(human[i + args.n], args.half_chars)
-            for i in range(args.n)],
-        # controls, so any rule's cost is measurable
-        "pure_human": [trim(t, 2 * args.half_chars) for t in human[2 * args.n: 3 * args.n]],
-        "pure_ai": [trim(t, 2 * args.half_chars) for t in ai[2 * args.n: 3 * args.n]],
-    }
+    def take(frame, n, chars):
+        texts = frame.text.tolist()
+        rng.shuffle(texts)
+        return [trim(t, chars) for t in texts[:n]]
+
+    if args.kind_column:
+        if args.kind_column not in d.columns:
+            print(f"{args.data} has no {args.kind_column!r} column")
+            return 1
+        kinds = d[args.kind_column]
+        partial = d[kinds == "partial"]
+        if partial.empty:
+            print(f"no documents with {args.kind_column} == 'partial' in the {args.split} split")
+            return 1
+        groups: dict[str, list[str]] = {
+            # the real thing: an LLM rewrote part of a human text in place
+            "real_partial": take(partial, args.n, whole),
+            "pure_human": take(d[kinds == "human"], args.n, whole),
+            "pure_ai": take(d[kinds == "ai"], args.n, whole),
+        }
+    else:
+        human = d[d.label == 0].text.tolist()
+        ai = d[d.label == 1].text.tolist()
+        rng.shuffle(human)
+        rng.shuffle(ai)
+        if len(human) < 3 * args.n or len(ai) < 3 * args.n:
+            print("not enough documents in the split for this --n")
+            return 1
+        # a blank line, not a literal backslash-n: the join has to look like a
+        # paragraph break to the sentence splitter, or the seam itself becomes
+        # the signal being measured
+        groups = {
+            # the case under test: a human document with an AI passage inside it
+            "mixed_human_then_ai": [
+                trim(human[i], args.half_chars) + "\n\n" + trim(ai[i], args.half_chars)
+                for i in range(args.n)],
+            "mixed_ai_then_human": [
+                trim(ai[i + args.n], args.half_chars) + "\n\n" + trim(human[i + args.n], args.half_chars)
+                for i in range(args.n)],
+            # controls, so any rule's cost is measurable
+            "pure_human": [trim(t, whole) for t in human[2 * args.n: 3 * args.n]],
+            "pure_ai": [trim(t, whole) for t in ai[2 * args.n: 3 * args.n]],
+        }
+    groups = {k: v for k, v in groups.items() if v}
 
     out: dict[str, list[dict]] = {}
     for name, docs in groups.items():
