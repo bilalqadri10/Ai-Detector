@@ -86,6 +86,14 @@ r = await send("analyse", { text: LONG, images: [] });
 check("a connected extension returns a verdict", r.ok === true && !!r.data?.text?.verdict,
       JSON.stringify(r).slice(0, 160));
 
+await send("save", { apiBase: "" });
+check("an empty base URL does not overwrite the stored one",
+      (await send("settings")).data.apiBase === BASE, store.apiBase);
+
+await send("save", { apiBase: " 127.0.0.1:4000/ " });
+check("a messy base URL is normalised on save",
+      (await send("settings")).data.apiBase === BASE, store.apiBase);
+
 await send("openOptions");
 check("a content script can open the options page", optionsOpened === 1, String(optionsOpened));
 

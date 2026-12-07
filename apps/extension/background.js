@@ -198,7 +198,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       else if (msg.type === "settings") reply({ ok: true, data: await settings() });
       else if (msg.type === "provision") reply({ ok: true, data: await provision(msg.payload) });
       else if (msg.type === "save") {
-        await chrome.storage.local.set(msg.payload);
+        // An empty apiBase would be *stored*, and a stored "" beats the default
+        // in settings(), leaving the extension pointed at nowhere with no sign
+        // of why. Normalise it, or keep whatever is already set.
+        const patch = { ...msg.payload };
+        if ("apiBase" in patch) {
+          patch.apiBase = String(patch.apiBase || "").trim()
+            ? normaliseBase(patch.apiBase)
+            : (await settings()).apiBase;
+        }
+        await chrome.storage.local.set(patch);
         reply({ ok: true, data: await settings() });
       } else if (msg.type === "health") {
         const cfg = await settings();
