@@ -16,6 +16,9 @@
            color:#fff; font-weight:600; cursor:pointer; }
   button.sec { background:#e2e8f0; color:#0f172a; margin-left:8px; }
   #msg { margin-top:14px; font-size:13px; }
+  .state { padding:8px 12px; border-radius:8px; font-size:13px; background:#f1f5f9; color:#475569; }
+  .state.on { background:#dcfce7; color:#166534; }
+  .state.off { background:#fee2e2; color:#991b1b; }
   .ok { color:#16a34a; } .err { color:#dc2626; }
   fieldset { border:1px solid #e2e8f0; border-radius:10px; padding:4px 16px 16px; margin-top:22px; }
   legend { font-size:12px; color:#64748b; padding:0 6px; }
@@ -24,6 +27,8 @@
 <body>
   <h1>AI Content Detector</h1>
   <p class="sub">Connect the extension to your detection API.</p>
+
+  <div id="state" class="state">checking…</div>
 
   <label>API base URL</label>
   <input id="apiBase" type="text" placeholder="http://127.0.0.1:4000">
@@ -37,6 +42,15 @@
     <input id="password" type="password" autocomplete="current-password">
     <button id="connect">Connect</button>
     <button id="test" class="sec" type="button">Test connection</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>Or paste a key</legend>
+    <p class="sub" style="margin:10px 0">If you already have an API key, use it directly instead of signing in.</p>
+    <label>API key</label>
+    <input id="apiKey" type="text" placeholder="adk_…" autocomplete="off">
+    <button id="useKey">Use this key</button>
+    <button id="disconnect" class="sec" type="button">Disconnect</button>
   </fieldset>
 
   <fieldset>

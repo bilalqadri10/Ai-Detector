@@ -106,6 +106,9 @@ h4 { margin:12px 0 6px; font-size:11px; letter-spacing:.06em; text-transform:upp
 .card .lab { font-size:10px; padding:3px 5px; font-weight:600; }
 .lab.ai { color:#dc2626; } .lab.real { color:#16a34a; } .lab.unc { color:#b45309; } .lab.err { color:#94a3b8; }
 .err { color:#b91c1c; font-size:12px; }
+.cta { width:100%; cursor:pointer; border:0; border-radius:8px; background:#4f46e5; color:#fff;
+       font-weight:600; font-size:12px; padding:8px 10px; margin-top:4px; }
+.cta:hover { background:#4338ca; }
 .foot { border-top:1px solid #eef2f7; padding:7px 12px; font-size:11px; color:#94a3b8; display:flex; justify-content:space-between; }
 .mini { cursor:pointer; width:38px; height:38px; border-radius:50%; border:1px solid #e2e8f0;
         background:#fff; box-shadow:0 6px 18px rgba(15,23,42,.18); display:flex; align-items:center;
@@ -134,10 +137,17 @@ function render(state) {
     bindHead(sh, state);
     return;
   }
+  if (state.status === "needs_setup") {
+    wrap.innerHTML = head("AI Content Detector", "") +
+      `<div class="bd"><p class="sub" style="margin:0 0 10px">Not connected to the detection API yet.</p>
+       <button class="cta" data-a="connect">Open settings and sign in</button></div>`;
+    bindHead(sh, state);
+    return;
+  }
   if (state.status === "error") {
     wrap.innerHTML = head("AI Content Detector", "") +
       `<div class="bd"><div class="err">${esc(state.error)}</div>
-       <div class="muted" style="margin-top:6px">Open the extension options to configure the API.</div></div>`;
+       <button class="cta" data-a="connect">Open settings</button></div>`;
     bindHead(sh, state);
     return;
   }
@@ -194,7 +204,9 @@ function head(title, tone) {
 function bindHead(sh, state) {
   sh.querySelectorAll("[data-a]").forEach((b) => {
     b.onclick = () => {
-      if (b.dataset.a === "min") render({ ...state, collapsed: true });
+      const action = b.dataset.a;
+      if (action === "min") render({ ...state, collapsed: true });
+      else if (action === "connect") send("openOptions");
       else document.getElementById(PANEL_ID)?.remove();
     };
   });
@@ -227,7 +239,8 @@ async function run(force = false) {
 
   render({ status: "loading" });
   const r = await send("analyse", { text, images });
-  if (!r.ok) render({ status: "error", error: r.error });
+  if (!r.ok && r.code === "not_configured") render({ status: "needs_setup" });
+  else if (!r.ok) render({ status: "error", error: r.error });
   else render({ status: "done", data: r.data });
 }
 

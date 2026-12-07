@@ -11,6 +11,7 @@
     "dev:api": "npm run dev -w services/api",
     "dev:web": "npm run dev -w apps/web",
     "test:api": "npm test -w services/api",
-    "build:web": "npm run build -w apps/web"
+    "build:web": "npm run build -w apps/web",
+    "test:ext": "node apps/extension/test/connect.test.mjs"
   }
 }

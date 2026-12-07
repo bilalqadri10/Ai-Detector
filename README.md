@@ -1,8 +1,8 @@
 # AI Content Detection Platform
 
 Multi-modal detection of AI-generated content with evidence for every verdict.
-**Implemented so far:** text and image detection end to end (inference service, API + worker, web app, training pipeline).
-**Planned:** video and the Chrome extension.
+**Implemented so far:** text and image detection end to end (inference service, API + worker, web app, Chrome extension, training pipeline).
+**Planned:** video.
 
 **Accepts** pasted text, a URL, an image (JPEG/PNG/WebP/GIF/BMP/TIFF) or a
 document (PDF, DOCX, ODT, RTF, Markdown, plain text). A document's text layer
@@ -15,6 +15,7 @@ packages/schema/      unified response envelope (JSON Schema): the contract betw
 services/inference/   Python/Flask: detectkit (RoBERTa, Binoculars-style, EfficientNet-B4 + Grad-CAM, CLIP UnivFD, combiner)
 services/api/         Node/Express REST API (src/index.js) + BullMQ worker (src/worker.js)
 apps/web/             React + Vite + Tailwind web application
+apps/extension/       Chrome extension (MV3): scores the page you are reading
 ml/                   dataset builders, training, evaluation, ablation report  (see ml/README.md)
 models/               model registry layout (artefacts are not in git, see models/README.md)
 infra/                docker-compose, nginx
@@ -73,6 +74,27 @@ substitution cannot be used to choose which model judges a document. The
 zero-shot component is multilingual and shared between languages rather than
 loaded twice. With nothing set, the text path is unchanged.
 
+### Chrome extension
+
+`apps/extension/` scores the page you are reading and reports it in a panel.
+Load it unpacked, then connect it once:
+
+```bash
+# chrome://extensions -> Developer mode -> Load unpacked -> apps/extension
+node apps/extension/test/connect.test.mjs    # or: npm run test:ext
+```
+
+On first install it opens its own options page, because an extension with no
+API key cannot be configured from the page panel that reports the problem.
+There, set the API base URL (`http://127.0.0.1:4000` or `http://localhost:4000`
+-- the only two origins in `host_permissions`), press **Test connection**, then
+sign in. That exchanges the password for a long-lived API key held in the
+service worker, so there is no token to refresh and the page never sees the
+credential. An existing key can be pasted instead of signing in.
+
+`npm run test:ext` drives the real service worker against a running API with a
+stubbed `chrome` API, and skips if nothing is listening.
+
 ## Full stack (Docker)
 
 ```bash
@@ -86,6 +108,7 @@ INFERENCE_MODE=real docker compose -f infra/docker-compose.yml up --build
 cd services/inference && python -m pytest          # detectkit + Flask app (no torch needed)
 npm run test:api                                   # API: auth, detect, dedup, SSRF, keys, rate limits, admin
 npm run build:web
+npm run test:ext                                   # extension: needs the API running
 ```
 
 ## API summary

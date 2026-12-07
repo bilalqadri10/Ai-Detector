@@ -19,45 +19,81 @@ async function settings() {
   return { ...DEFAULTS, ...(await chrome.storage.local.get(Object.keys(DEFAULTS))) };
 }
 
-async function call(path, { method = "POST", body, cfg }) {
-  const headers = { "Content-Type": "application/json" };
+async function call(path, { method = "POST", body, cfg, headers: extra }) {
+  const headers = { "Content-Type": "application/json", ...(extra || {}) };
   if (cfg.apiKey) headers["X-API-Key"] = cfg.apiKey;
-  const res = await fetch(cfg.apiBase + path, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(cfg.apiBase + path, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    // A DNS/connection failure reads as "Failed to fetch", which tells the
+    // user nothing. Name the address that could not be reached instead.
+    const err = new Error(`Cannot reach the API at ${cfg.apiBase} - is it running?`);
+    err.status = 0;
+    throw err;
+  }
   const text = await res.text();
   let data = {};
   try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
   if (!res.ok) {
-    const msg = data?.error?.message || data?.message || `HTTP ${res.status}`;
-    throw new Error(msg);
+    const err = new Error(data?.error?.message || data?.message || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
 
 /** Exchange email+password for a long-lived API key, so there is no token to refresh. */
 async function provision({ apiBase, email, password }) {
-  const cfg = { apiBase, apiKey: "" };
+  const base = normaliseBase(apiBase);
+  if (!email || !password) throw new Error("Enter the email and password you use on the web app.");
+  const cfg = { apiBase: base, apiKey: "" };
+
   let token;
   try {
-    const r = await call("/v1/auth/login", { body: { email, password }, cfg });
-    token = r.accessToken;
-  } catch (e) {
-    const r = await call("/v1/auth/register", { body: { email, password, name: "Extension" }, cfg });
-    token = r.accessToken;
+    token = (await call("/v1/auth/login", { body: { email, password }, cfg })).accessToken;
+  } catch (loginErr) {
+    // Only a missing account justifies creating one. Registering after a wrong
+    // password answers "email already registered", which hides the real cause
+    // and sends you hunting for the wrong problem.
+    if (loginErr.status && loginErr.status !== 401 && loginErr.status !== 404) throw loginErr;
+    try {
+      token = (await call("/v1/auth/register", { body: { email, password, name: "Extension" }, cfg })).accessToken;
+    } catch (registerErr) {
+      if (registerErr.status === 409 || /exist|registered|taken|in use/i.test(registerErr.message)) {
+        throw new Error("That account exists, but the password was wrong.");
+      }
+      throw registerErr;
+    }
   }
-  if (!token) throw new Error("Could not sign in");
-  const res = await fetch(`${apiBase}/v1/keys`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ name: `Browser extension ${new Date().toISOString().slice(0, 10)}` }),
+  if (!token) throw new Error("Signed in, but the API returned no access token.");
+
+  const made = await call("/v1/keys", {
+    body: { name: `Browser extension ${new Date().toISOString().slice(0, 10)}` },
+    cfg,
+    headers: { Authorization: `Bearer ${token}` },
   });
-  const data = await res.json();
-  if (!res.ok || !data.key) throw new Error(data?.error?.message || "Could not create API key");
-  await chrome.storage.local.set({ apiBase, apiKey: data.key });
-  return { ok: true, prefix: data.prefix };
+  if (!made.key) throw new Error("Signed in, but the API issued no key.");
+  await chrome.storage.local.set({ apiBase: base, apiKey: made.key });
+  return { ok: true, prefix: made.prefix };
+}
+
+/** Accept "127.0.0.1:4000/" and friends; reject what fetch would fail on obscurely. */
+function normaliseBase(value) {
+  let base = String(value || "").trim();
+  while (base.endsWith("/")) base = base.slice(0, -1);
+  if (!base) throw new Error("Set the API base URL first, e.g. http://127.0.0.1:4000");
+  if (!base.startsWith("http://") && !base.startsWith("https://")) base = "http://" + base;
+  try {
+    new URL(base);
+  } catch {
+    throw new Error(`"${value}" is not a valid URL. Use http://127.0.0.1:4000`);
+  }
+  return base;
 }
 
 /**
@@ -94,7 +130,13 @@ function normalise(sub) {
 
 async function analysePage({ text, images }) {
   const cfg = await settings();
-  if (!cfg.apiKey) throw new Error("Not configured: open the extension options and sign in.");
+  if (!cfg.apiKey) {
+    // Carries a code so the page panel can offer a button instead of an error:
+    // a content script cannot open the options page by itself.
+    const err = new Error("Not connected to the detection API yet.");
+    err.code = "not_configured";
+    throw err;
+  }
 
   const out = { text: null, images: [], errors: [] };
 
@@ -138,6 +180,17 @@ async function detectImage(url, cfg) {
   return data;
 }
 
+/**
+ * A fresh install has no API key, and the on-page panel that reports it cannot
+ * open the options page itself -- so the extension would sit unusable with no
+ * route to the one screen that fixes it. Open that screen once, on install.
+ */
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason !== "install") return;
+  const { apiKey } = await settings();
+  if (!apiKey) chrome.runtime.openOptionsPage();
+});
+
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   (async () => {
     try {
@@ -150,9 +203,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       } else if (msg.type === "health") {
         const cfg = await settings();
         reply({ ok: true, data: await call("/health", { method: "GET", cfg }) });
+      } else if (msg.type === "openOptions") {
+        chrome.runtime.openOptionsPage();
+        reply({ ok: true });
+      } else if (msg.type === "disconnect") {
+        await chrome.storage.local.remove("apiKey");
+        reply({ ok: true, data: await settings() });
       } else reply({ ok: false, error: `unknown message ${msg.type}` });
     } catch (e) {
-      reply({ ok: false, error: e.message });
+      reply({ ok: false, error: e.message, code: e.code || null });
     }
   })();
   return true; // keep the channel open for the async reply

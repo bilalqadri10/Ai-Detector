@@ -3,14 +3,25 @@ const msg = (t, ok = true) => { $("msg").textContent = t; $("msg").className = o
 const send = (type, payload) =>
   new Promise((r) => chrome.runtime.sendMessage({ type, payload }, (x) => r(x || { ok: false, error: "no response" })));
 
-(async () => {
+/** One place that says whether the extension is usable, so no screen has to guess. */
+async function refresh() {
   const { data } = await send("settings");
   $("apiBase").value = data.apiBase;
   $("autoRun").checked = data.autoRun !== false;
   $("maxImages").value = data.maxImages;
   $("minWords").value = data.minWords;
-  if (data.apiKey) msg(`Connected — key ${data.apiKey.slice(0, 8)}…`);
-})();
+  const el = $("state");
+  if (data.apiKey) {
+    el.textContent = `Connected — key ${data.apiKey.slice(0, 12)}…`;
+    el.className = "state on";
+  } else {
+    el.textContent = "Not connected. Sign in below, or paste an API key.";
+    el.className = "state off";
+  }
+  return data;
+}
+
+refresh();
 
 $("connect").onclick = async () => {
   msg("Connecting…");
@@ -19,8 +30,24 @@ $("connect").onclick = async () => {
     email: $("email").value.trim(),
     password: $("password").value,
   });
-  if (r.ok) { $("password").value = ""; msg("Connected. API key stored."); }
+  if (r.ok) { $("password").value = ""; await refresh(); msg("Connected. API key stored."); }
   else msg(r.error, false);
+};
+
+$("useKey").onclick = async () => {
+  const key = $("apiKey").value.trim();
+  if (!key) return msg("Paste a key first.", false);
+  await send("save", { apiBase: $("apiBase").value.trim().replace(/\/$/, ""), apiKey: key });
+  $("apiKey").value = "";
+  const h = await send("health");
+  await refresh();
+  msg(h.ok ? "Key saved. API reachable." : `Key saved, but the API did not answer: ${h.error}`, h.ok);
+};
+
+$("disconnect").onclick = async () => {
+  await send("disconnect");
+  await refresh();
+  msg("Disconnected. The stored key was removed.");
 };
 
 $("test").onclick = async () => {
