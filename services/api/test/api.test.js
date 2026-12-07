@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import request from 'supertest';
 import { Submission } from '../src/models/index.js';
+import { corsOrigin } from '../src/app.js';
 import { DOCX_MIME, PNG, TEXT, docxOf, makeTestApp } from './helpers.js';
 
 let ctx;
@@ -15,6 +16,45 @@ before(async () => {
   token = res.body.accessToken;
 });
 after(async () => ctx.close());
+
+describe('cors', () => {
+  const decide = (allowed, origin) =>
+    new Promise((resolve) => corsOrigin(allowed)(origin, (_e, ok) => resolve(ok)));
+  const WEB = 'http://127.0.0.1:5173';
+
+  it('allows the configured web origins', async () => {
+    assert.equal(await decide([WEB], WEB), true);
+  });
+
+  it('refuses an origin that is not configured', async () => {
+    assert.equal(await decide([WEB], 'https://evil.example.com'), false);
+  });
+
+  it('allows a request with no Origin at all (curl, server-to-server)', async () => {
+    assert.equal(await decide([WEB], undefined), true);
+  });
+
+  /**
+   * The extension's service worker sends Origin: chrome-extension://<id>, and
+   * an unpacked extension's id differs per machine. Without the wildcard the
+   * preflight returns no Access-Control-Allow-Origin, Chrome drops the
+   * response, and fetch rejects with a bare TypeError that reads as "the API
+   * is down" when it is running perfectly.
+   */
+  it('refuses an extension origin unless the wildcard is configured', async () => {
+    assert.equal(await decide([WEB], 'chrome-extension://abcdefghijklmnop'), false);
+  });
+
+  it('allows any extension origin when chrome-extension://* is configured', async () => {
+    const allowed = [WEB, 'chrome-extension://*'];
+    assert.equal(await decide(allowed, 'chrome-extension://abcdefghijklmnop'), true);
+    assert.equal(await decide(allowed, 'chrome-extension://qrstuvwxyz123456'), true);
+  });
+
+  it('the wildcard does not open the door to ordinary websites', async () => {
+    assert.equal(await decide([WEB, 'chrome-extension://*'], 'https://evil.example.com'), false);
+  });
+});
 
 describe('auth', () => {
   it('first user is admin and can log in', async () => {

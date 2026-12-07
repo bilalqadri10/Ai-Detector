@@ -92,6 +92,18 @@ sign in. That exchanges the password for a long-lived API key held in the
 service worker, so there is no token to refresh and the page never sees the
 credential. An existing key can be pasted instead of signing in.
 
+The API must also allow the extension through CORS. Its service worker sends
+`Origin: chrome-extension://<id>`, and an unpacked extension's id differs per
+machine, so add the wildcard rather than an exact id:
+
+```
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,chrome-extension://*
+```
+
+Without it the preflight answers 204 with no `Access-Control-Allow-Origin`,
+Chrome drops the response, and the extension reports that it cannot reach an
+API that is running perfectly well. Ordinary websites are still refused.
+
 `npm run test:ext` drives the real service worker against a running API with a
 stubbed `chrome` API, and skips if nothing is listening.
 
